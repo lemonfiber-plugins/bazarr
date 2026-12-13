@@ -12,7 +12,7 @@ repository by a revision and the digests of its manifest and its tree, and
 lemonfiber compiles that tree in.
 lemonfiber reaches Bazarr through the adapter this repository holds, which
 speaks lemonfiber's `subtitles.fetch` contract in front of it: a Rust crate built
-on the core's adapter kit, into the image `ghcr.io/lemonfiber/bazarr-adapter`,
+on the core's adapter kit, into the image `ghcr.io/lemonfiber-plugins/bazarr`,
 published from every commit on `main` and from each tag the release train cuts.
 lemonfiber mints the key Bazarr answers its API to, writes it into Bazarr's
 starting `config/config.yaml` and into the adapter's `upstream.json`, and hands
