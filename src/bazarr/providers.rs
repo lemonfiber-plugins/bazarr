@@ -6,6 +6,7 @@
 //! where it says so or where it needs a paid captcha service to answer at all.
 
 use lemonfiber_ports::service::SubtitleProviderState;
+use lemonfiber_ports::Instant;
 
 /// A provider Bazarr offers, by the name it keeps it under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,12 +145,12 @@ const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
 /// Where one provider Bazarr uses stands, from the status and retry it answers, `now` being
-/// the Unix second the answer was read at.
+/// the instant the answer was read at.
 ///
 /// A throttle for asking too often is rate-limited until the latest instant Bazarr's retry
 /// could mean, never earlier; one whose retry cannot be read is unavailable, saying why.
 #[must_use]
-pub fn state(status: &str, retry: &str, now: i64) -> SubtitleProviderState {
+pub fn state(status: &str, retry: &str, now: Instant) -> SubtitleProviderState {
     if status == GOOD {
         return SubtitleProviderState::Working;
     }
@@ -160,7 +161,9 @@ pub fn state(status: &str, retry: &str, now: i64) -> SubtitleProviderState {
     }
     if RATE_LIMITS.contains(&status) {
         if let Some(wait) = longest_wait(retry) {
-            return SubtitleProviderState::RateLimited { until: now + wait };
+            return SubtitleProviderState::RateLimited {
+                until: now.later(wait.unsigned_abs()),
+            };
         }
     }
     SubtitleProviderState::Unavailable {

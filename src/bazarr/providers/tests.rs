@@ -1,8 +1,9 @@
 use lemonfiber_ports::service::SubtitleProviderState;
+use lemonfiber_ports::Instant;
 
 use super::{longest_wait, offered, state, Offered, OFFERED};
 
-const NOW: i64 = 1_800_000_000;
+const NOW: Instant = Instant::from_seconds(1_800_000_000);
 
 #[test]
 fn every_provider_is_offered_once_and_found_by_its_name() {
@@ -77,7 +78,7 @@ fn asking_too_often_is_rate_limited_until_the_latest_instant_the_retry_can_mean(
         assert_eq!(
             state(status, "in 2 hours", NOW),
             SubtitleProviderState::RateLimited {
-                until: NOW + 2 * 3600 + 1801
+                until: NOW.later(2 * 3600 + 1801)
             }
         );
     }
