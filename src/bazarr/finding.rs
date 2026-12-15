@@ -2,7 +2,7 @@
 //! use, and asked what it fetches, misses and placed, what was placed wrongly, and to forget
 //! what it placed for a title.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use lemonfiber_adapter_kit::endpoint::form_encoded;
@@ -13,6 +13,7 @@ use lemonfiber_ports::service::{
     SubtitleFlagged, SubtitleLanguages, SubtitlePlacement, SubtitleProvider, SubtitleProviderState,
     SubtitledItem, SubtitlesFetched, UnfoundSubtitle, ISO_639_1,
 };
+use lemonfiber_ports::Instant;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -289,12 +290,8 @@ fn episode_numbers(written: &str) -> Option<EpisodeNumbers> {
     })
 }
 
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| {
-            i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
-        })
+fn now() -> Instant {
+    Instant::of(SystemTime::now())
 }
 
 impl Bazarr {

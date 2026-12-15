@@ -8,6 +8,7 @@ use lemonfiber_ports::service::{
     SubtitleFlagged, SubtitleLanguages, SubtitlePlacement, SubtitleProviderState, SubtitledItem,
     SubtitlesFetched, UnfoundSubtitle,
 };
+use lemonfiber_ports::Instant;
 
 use super::{episode_numbers, now, profile_id, HOUSEHOLD};
 use crate::bazarr::Bazarr;
@@ -742,5 +743,5 @@ fn a_profile_id_is_a_number_or_its_digits_and_an_episode_a_season_and_number() {
     );
     assert_eq!(episode_numbers("2x"), None);
     assert_eq!(episode_numbers("x2"), None);
-    assert!(now() > 1_700_000_000);
+    assert!(now() > Instant::from_seconds(1_700_000_000));
 }
