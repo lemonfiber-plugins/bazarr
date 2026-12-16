@@ -61,6 +61,9 @@ const NOT_HELD: &str = "the subtitle finder holds no such title";
 /// Why a flagged subtitle was left with nothing in its place.
 const NONE_OTHER: &str = "Bazarr found no other subtitle in it";
 
+/// What Bazarr's history records of a subtitle it removed from disk.
+const DELETED: i64 = 0;
+
 #[derive(Deserialize)]
 struct Listed<T> {
     data: Vec<T>,
@@ -201,13 +204,24 @@ struct EpisodeWanted {
 #[derive(Deserialize)]
 struct Recorded {
     #[serde(default)]
+    action: Option<i64>,
+    #[serde(default)]
     provider: Option<String>,
     #[serde(default)]
     subs_id: Option<String>,
     #[serde(default)]
     subtitles_path: Option<String>,
-    #[serde(default)]
-    language: Option<Language>,
+}
+
+/// What Bazarr's history, newest first, records of fetching the subtitle at `path` from a
+/// provider: the newest fetch since it last removed one there, none where it never fetched
+/// one or removed it after.
+fn fetched_at<'a>(path: &str, history: &'a [Recorded]) -> Option<(&'a str, &'a str)> {
+    history
+        .iter()
+        .filter(|one| one.subtitles_path.as_deref() == Some(path))
+        .take_while(|one| one.action != Some(DELETED))
+        .find_map(|one| Some((one.provider.as_deref()?, one.subs_id.as_deref()?)))
 }
 
 /// One file Bazarr subtitles: a film, or one episode of a series.
@@ -428,22 +442,11 @@ impl Bazarr {
     }
 
     fn placement(code: &str, path: &str, history: &[Recorded]) -> SubtitlePlacement {
-        let provider = history
-            .iter()
-            .find(|one| one.subtitles_path.as_deref() == Some(path))
-            .or_else(|| {
-                history.iter().find(|one| {
-                    one.language
-                        .as_ref()
-                        .and_then(|language| language.code2.as_deref())
-                        == Some(code)
-                })
-            })
-            .and_then(|one| one.provider.clone())
-            .unwrap_or_default();
         SubtitlePlacement {
             language: code.to_owned(),
-            provider,
+            provider: fetched_at(path, history)
+                .map(|(provider, _)| provider.to_owned())
+                .unwrap_or_default(),
             file: path.to_owned(),
         }
     }
@@ -461,6 +464,7 @@ impl Bazarr {
         let history = self.history(file).await?;
         Ok(placed
             .iter()
+            .filter(|(_, path)| fetched_at(path, &history).is_some())
             .map(|(code, path)| Self::placement(code, path, &history))
             .collect())
     }
@@ -804,10 +808,8 @@ impl Finding for Bazarr {
                     .refused("the subtitle finder holds no such subtitle for that title")
             })?;
         let history = self.history(&file).await?;
-        let (provider, subs_id) = history
-            .iter()
-            .find(|one| one.subtitles_path.as_deref() == Some(wrong.file.as_str()))
-            .and_then(|one| Some((one.provider.clone()?, one.subs_id.clone()?)))
+        let (provider, subs_id) = fetched_at(&wrong.file, &history)
+            .map(|(provider, subs_id)| (provider.to_owned(), subs_id.to_owned()))
             .ok_or_else(|| {
                 self.endpoint
                     .refused("the subtitle finder keeps no record of where that subtitle came from")
