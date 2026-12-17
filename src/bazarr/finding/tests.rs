@@ -460,7 +460,7 @@ const EPISODE_UNFOUND: &str = r#"{"data": [
     {"sonarrSeriesId": 7, "sonarrEpisodeId": 71, "season": 1, "episode": 2, "subtitles": [], "missing_subtitles": [{"code2": "nl"}]}
 ]}"#;
 
-const EPISODE_HISTORY: &str = r#"{"data": [{"provider": "gestdown", "subs_id": "3", "subtitles_path": "/tv/Show/other.srt", "language": {"code2": "nl"}}]}"#;
+const EPISODE_HISTORY: &str = r#"{"data": [{"provider": "gestdown", "subs_id": "3", "subtitles_path": "/tv/Show/S01E02.nl.srt", "language": {"code2": "nl"}}]}"#;
 
 #[tokio::test]
 async fn a_fetch_for_one_episode_acts_on_that_episode_alone() {
@@ -594,18 +594,11 @@ async fn what_was_placed_is_each_subtitle_file_in_an_iso_language() {
     ]);
     assert_eq!(
         bazarr.placed(film(12)).await.ok(),
-        Some(vec![
-            SubtitlePlacement {
-                language: "nl".to_owned(),
-                provider: "opensubtitlescom".to_owned(),
-                file: PATH.to_owned(),
-            },
-            SubtitlePlacement {
-                language: "fr".to_owned(),
-                provider: String::new(),
-                file: "/movies/x.fr.srt".to_owned(),
-            },
-        ])
+        Some(vec![SubtitlePlacement {
+            language: "nl".to_owned(),
+            provider: "opensubtitlescom".to_owned(),
+            file: PATH.to_owned(),
+        },])
     );
     assert_eq!(asked(&http).len(), 2);
     let (bazarr, http) = client(vec![(200, EPISODES)]);
@@ -614,6 +607,68 @@ async fn what_was_placed_is_each_subtitle_file_in_an_iso_language() {
         Some(Vec::new())
     );
     assert_eq!(asked(&http).len(), 1);
+}
+
+#[tokio::test]
+async fn a_subtitle_is_placed_only_where_bazarr_fetched_it_and_has_not_removed_it_since() {
+    let (bazarr, _) = client(vec![
+        (
+            200,
+            r#"{"data": [{"radarrId": 12, "subtitles": [{"code2": "nl", "path": "/movies/a.nl.srt"}, {"code2": "fr", "path": "/movies/a.fr.srt"}, {"code2": "de", "path": "/movies/a.de.srt"}, {"code2": "es", "path": "/movies/a.es.srt"}]}]}"#,
+        ),
+        (
+            200,
+            r#"{"data": [
+                {"action": 5, "provider": null, "subs_id": null, "subtitles_path": "/movies/a.nl.srt"},
+                {"action": 0, "provider": null, "subs_id": null, "subtitles_path": "/movies/a.fr.srt"},
+                {"action": 3, "provider": "gestdown", "subs_id": "2", "subtitles_path": "/movies/a.nl.srt"},
+                {"action": 1, "provider": "podnapisi", "subs_id": "1", "subtitles_path": "/movies/a.fr.srt"},
+                {"action": 1, "provider": "podnapisi", "subs_id": "0", "subtitles_path": "/movies/a.nl.srt"},
+                {"action": 1, "provider": "podnapisi", "subs_id": "5", "subtitles_path": "/movies/a.es.srt"}
+            ]}"#,
+        ),
+    ]);
+    assert_eq!(
+        bazarr.placed(film(12)).await.ok(),
+        Some(vec![
+            SubtitlePlacement {
+                language: "nl".to_owned(),
+                provider: "gestdown".to_owned(),
+                file: "/movies/a.nl.srt".to_owned(),
+            },
+            SubtitlePlacement {
+                language: "es".to_owned(),
+                provider: "podnapisi".to_owned(),
+                file: "/movies/a.es.srt".to_owned(),
+            },
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_flagged_subtitle_bazarr_synced_since_is_blacklisted_as_it_was_fetched() {
+    let (bazarr, http) = client(vec![
+        (200, FILM_FETCHED),
+        (
+            200,
+            r#"{"data": [{"action": 5, "provider": null, "subs_id": null, "subtitles_path": "/movies/Film (2020)/Film (2020).nl.srt"}, {"action": 1, "provider": "opensubtitlescom", "subs_id": "9", "subtitles_path": "/movies/Film (2020)/Film (2020).nl.srt"}]}"#,
+        ),
+        (200, ""),
+        (200, FILM_MISSING),
+    ]);
+    assert_eq!(
+        bazarr.flag(&flagged(film(12), PATH)).await.ok(),
+        Some(SubtitleFlagged::Unreplaced {
+            why: "Bazarr found no other subtitle in it".to_owned()
+        })
+    );
+    assert_eq!(
+        asked(&http).get(2).and_then(|one| one.2.clone()),
+        Some(
+            "radarrid=12&provider=opensubtitlescom&subs_id=9&language=nl&subtitles_path=%2Fmovies%2FFilm+%282020%29%2FFilm+%282020%29.nl.srt"
+                .to_owned()
+        )
+    );
 }
 
 fn flagged(item: SubtitledItem, file: &str) -> SubtitleFlag {
