@@ -23,9 +23,10 @@ include!(concat!(env!("OUT_DIR"), "/fronted.rs"));
 #[must_use]
 pub fn about() -> About {
     About {
-        speaks: vec![lemonfiber_contract::spoken(
+        speaks: vec![lemonfiber_contract::spoken_at(
             subtitles::fetch::CAPABILITY,
             subtitles::fetch::MAJOR,
+            lemonfiber_ports::service::SUBTITLE_TEXT_IDS,
         )],
         upstream: UPSTREAM.to_owned(),
         releases: vec![Release {

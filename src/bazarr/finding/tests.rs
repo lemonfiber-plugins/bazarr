@@ -4,7 +4,7 @@ use lemonfiber_fixtures::http::{Answer, Fake};
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::media::Kind;
 use lemonfiber_ports::service::{
-    ChosenProviders, EpisodeNumbers, Failure, Finding, MissingSubtitles, SubtitleFlag,
+    ChosenProviders, CuratorId, EpisodeNumbers, Failure, Finding, MissingSubtitles, SubtitleFlag,
     SubtitleFlagged, SubtitleLanguages, SubtitlePlacement, SubtitleProviderState, SubtitledItem,
     SubtitlesFetched, UnfoundSubtitle,
 };
@@ -68,7 +68,7 @@ fn client(replies: Vec<(u16, &str)>) -> (Bazarr, Arc<Fake>) {
 fn film(id: i64) -> SubtitledItem {
     SubtitledItem {
         which: Kind::Movies,
-        id,
+        id: CuratorId::from(id),
         episode: None,
     }
 }
@@ -76,7 +76,7 @@ fn film(id: i64) -> SubtitledItem {
 fn series(id: i64, episode: Option<(u32, u32)>) -> SubtitledItem {
     SubtitledItem {
         which: Kind::Tv,
-        id,
+        id: CuratorId::from(id),
         episode: episode.map(|(season, number)| EpisodeNumbers { season, number }),
     }
 }
@@ -528,6 +528,24 @@ async fn a_title_the_finder_does_not_hold_is_refused() {
         detail(bazarr.fetch(series(7, Some((1, 2)))).await),
         Some("the subtitle finder holds no such title".to_owned())
     );
+}
+
+#[tokio::test]
+async fn an_id_that_is_no_radarr_or_sonarr_integer_names_nothing_it_holds_and_asks_nothing() {
+    let (bazarr, http) = client(Vec::new());
+    let album = SubtitledItem {
+        id: CuratorId::from("5f0c3b8e-7a51-4d1e-9a52-0c3f1b2d6e7a"),
+        ..film(0)
+    };
+    assert_eq!(
+        detail(bazarr.fetch(album.clone()).await),
+        Some("the subtitle finder holds no such title".to_owned())
+    );
+    assert_eq!(
+        detail(bazarr.placed(album).await),
+        Some("the subtitle finder holds no such title".to_owned())
+    );
+    assert!(asked(&http).is_empty());
 }
 
 #[tokio::test]
