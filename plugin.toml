@@ -23,12 +23,13 @@ listens     = 6767
 health      = { kind = "http", path = "/", timeout_s = 90 }
 criticality = "enhancing"
 memory_mib  = 250
-reaches     = "the subtitle providers you enable, and any translator, Plex account or notifier you set up in it; www.google-analytics.com each time it places a subtitle or a provider throttles it, saying which provider, what it did and in which language or why it was throttled, with a visitor id it keeps and the versions of Bazarr, Python, Sonarr, Radarr and the system, while its analytics setting is on, as it is until switched off; and, while AnimeTosho, Jimaku or Tsukihime is one of the providers, raw.githubusercontent.com for the lists matching a series to AniDB and AniList and, once you give it an AniDB client, api.anidb.net"
+reaches     = "the subtitle providers you enable, and any translator, Plex account or notifier you set up in it; and, while AnimeTosho, Jimaku or Tsukihime is one of the providers, raw.githubusercontent.com for the lists matching a series to AniDB and AniList and, once you give it an AniDB client, api.anidb.net"
 asks_for    = "Searches for subtitles matching what is in your library, signing in where a provider requires an account."
 takes_data  = true
 container_hostname = "bazarr"
 user_mode   = "uid"
 replaces    = "bazarr"
+env         = { DYNACONF_ANALYTICS__ENABLED = "false" }
 
 [[service]]
 id          = "bazarr-adapter"

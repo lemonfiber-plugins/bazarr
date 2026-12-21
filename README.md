@@ -29,6 +29,13 @@ platforms; each commit on `main` changing it publishes it under `main-<commit>` 
 `<release>-<commit>`. Those changes are under the GNU General Public License, version 3, as
 Bazarr is (`images/bazarr/NOTICE.md`).
 
+Bazarr's analytics are off on every install. As Bazarr ships it, each subtitle placed and
+each provider that throttles it is an event sent to `www.google-analytics.com`; the manifest
+sets `DYNACONF_ANALYTICS__ENABLED` to `false` in Bazarr's environment, which its settings
+read over its `config/config.yaml`. Bazarr writes that `false` under
+`analytics` in the file itself, so an `enabled: true` already there becomes `enabled: false`.
+Turning analytics on in Bazarr's own settings does not hold.
+
 ## What is here
 
 | Path | What it is |
