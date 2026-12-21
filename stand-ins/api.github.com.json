@@ -1,0 +1,14 @@
+{
+  "port": 443,
+  "tls": true,
+  "headers": {},
+  "answers": [
+    {
+      "method": "GET",
+      "path": "/repos/morpheus65535/Bazarr/releases",
+      "query": "per_page=100",
+      "status": 200,
+      "body": []
+    }
+  ]
+}

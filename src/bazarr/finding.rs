@@ -9,7 +9,7 @@ use lemonfiber_adapter_kit::endpoint::form_encoded;
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::media::Kind;
 use lemonfiber_ports::service::{
-    ChosenProviders, EpisodeNumbers, Failure, Finding, MissingSubtitles, SubtitleFlag,
+    ChosenProviders, CuratorId, EpisodeNumbers, Failure, Finding, MissingSubtitles, SubtitleFlag,
     SubtitleFlagged, SubtitleLanguages, SubtitlePlacement, SubtitleProvider, SubtitleProviderState,
     SubtitledItem, SubtitlesFetched, UnfoundSubtitle, ISO_639_1,
 };
@@ -357,7 +357,10 @@ impl Bazarr {
 
     /// The film, or each episode of the series or the one episode, `item` names.
     async fn filed(&self, item: SubtitledItem) -> Result<Vec<Filed>, Failure> {
-        let id = item.id.to_string();
+        let Ok(number) = item.id.as_str().parse::<i64>() else {
+            return Ok(Vec::new());
+        };
+        let id = number.to_string();
         let filed: Vec<Filed> = match item.which {
             Kind::Movies => {
                 let held: Listed<Movie> = self
@@ -368,7 +371,7 @@ impl Bazarr {
                     .await?;
                 held.data
                     .into_iter()
-                    .filter(|movie| movie.id == item.id)
+                    .filter(|movie| movie.id == number)
                     .map(|movie| Filed {
                         which: Kind::Movies,
                         id: movie.id,
@@ -388,7 +391,7 @@ impl Bazarr {
                 held.data
                     .into_iter()
                     .filter(|episode| {
-                        episode.series == item.id
+                        episode.series == number
                             && item.episode.is_none_or(|numbers| {
                                 numbers.season == episode.season && numbers.number == episode.number
                             })
@@ -423,7 +426,7 @@ impl Bazarr {
     async fn again(&self, file: &Filed) -> Result<Filed, Failure> {
         let item = SubtitledItem {
             which: file.which,
-            id: file.id,
+            id: CuratorId::from(file.id),
             episode: file.episode.map(|(_, numbers)| numbers),
         };
         let refused = self.endpoint.refused(NOT_HELD);
@@ -747,7 +750,7 @@ impl Finding for Bazarr {
             missing.push(MissingSubtitles {
                 item: SubtitledItem {
                     which: Kind::Movies,
-                    id: movie.id,
+                    id: CuratorId::from(movie.id),
                     episode: None,
                 },
                 languages: codes(
@@ -768,7 +771,7 @@ impl Finding for Bazarr {
             missing.push(MissingSubtitles {
                 item: SubtitledItem {
                     which: Kind::Tv,
-                    id: episode.series,
+                    id: CuratorId::from(episode.series),
                     episode: Some(numbers),
                 },
                 languages: codes(
@@ -794,7 +797,7 @@ impl Finding for Bazarr {
     async fn flag(&self, flag: &SubtitleFlag) -> Result<SubtitleFlagged, Failure> {
         let wrong = &flag.placement;
         let file = self
-            .titled(flag.item)
+            .titled(flag.item.clone())
             .await?
             .into_iter()
             .find(|file| {
