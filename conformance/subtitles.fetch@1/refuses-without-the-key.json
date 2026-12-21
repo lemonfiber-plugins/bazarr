@@ -1,5 +1,5 @@
 {
-  "recorded_from": "lscr.io/linuxserver/bazarr@sha256:eadd15749fabef3d6a8e4c65488bf71ee4df82e16c8bc7a030abedb0078d3fdb",
+  "recorded_from": "ghcr.io/lemonfiber-plugins/bazarr/bazarr@sha256:a138943f4ad2defe384a52bdda8b7f149d3bd9f40040dce248ae05ccf1df0073",
   "note": "Asked without the plugin's key: the kit refuses it before the adapter is reached.",
   "request": {"method": "POST", "path": "/lemonfiber/subtitles.fetch/v1/watching", "accept": "application/json"},
   "response": {"status": 401}
