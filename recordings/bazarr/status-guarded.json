@@ -1,5 +1,5 @@
 {
-  "recorded_from": "lscr.io/linuxserver/bazarr@sha256:eadd15749fabef3d6a8e4c65488bf71ee4df82e16c8bc7a030abedb0078d3fdb",
+  "recorded_from": "ghcr.io/lemonfiber-plugins/bazarr/bazarr@sha256:a138943f4ad2defe384a52bdda8b7f149d3bd9f40040dce248ae05ccf1df0073",
   "note": "Its own state, asked for presenting nothing, on a fresh instance. A refusal is the pass: it holds subtitle-provider accounts and a path into the library, and neither is something the network may read.",
   "request": {"method": "GET", "path": "/api/system/status"},
   "response": {

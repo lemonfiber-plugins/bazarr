@@ -216,6 +216,13 @@ fn the_adapter_names_the_release_and_digest_its_recordings_were_taken_from() {
             .iter()
             .map(|release| (release.version.clone(), release.digest.clone()))
             .collect::<Vec<_>>(),
-        [(text(&upstream, "tag"), text(&upstream, "digest"))]
+        [(
+            upstream
+                .get("built_on")
+                .and_then(toml::Value::as_table)
+                .map(|built_on| text(built_on, "release"))
+                .unwrap_or_default(),
+            text(&upstream, "digest")
+        )]
     );
 }

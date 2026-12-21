@@ -18,7 +18,7 @@ lemonfiber mints the key Bazarr answers its API to, writes it into Bazarr's
 starting `config/config.yaml` and into the adapter's `upstream.json`, and hands
 it to nothing else.
 
-This repository also builds Bazarr's own image under `images/bazarr/`, as
+Bazarr runs from an image this repository builds under `images/bazarr/`,
 `ghcr.io/lemonfiber-plugins/bazarr/bazarr`: linuxserver.io's image at the release and digest
 its `Dockerfile` pins, with `patch.py` changing three of Bazarr's files, started by
 `start.sh` as a user of its own rather than by linuxserver.io's init, which starts as root.
