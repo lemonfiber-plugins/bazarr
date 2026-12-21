@@ -18,6 +18,17 @@ lemonfiber mints the key Bazarr answers its API to, writes it into Bazarr's
 starting `config/config.yaml` and into the adapter's `upstream.json`, and hands
 it to nothing else.
 
+This repository also builds Bazarr's own image under `images/bazarr/`, as
+`ghcr.io/lemonfiber-plugins/bazarr/bazarr`: linuxserver.io's image at the release and digest
+its `Dockerfile` pins, with `patch.py` changing three of Bazarr's files, started by
+`start.sh` as a user of its own rather than by linuxserver.io's init, which starts as root.
+Bazarr asks neither `api.github.com` for its release list nor `cdn.jsdelivr.net` or
+`raw.githubusercontent.com` for its announcements, as it starts or later. The build fails
+where a line the patch replaces is gone. A pull request changing `images/` builds it on both
+platforms; each commit on `main` changing it publishes it under `main-<commit>` and
+`<release>-<commit>`. Those changes are under the GNU General Public License, version 3, as
+Bazarr is (`images/bazarr/NOTICE.md`).
+
 ## What is here
 
 | Path | What it is |
@@ -28,6 +39,7 @@ it to nothing else.
 | `src/` | The adapter |
 | `conformance/subtitles.fetch@1/` | The adapter's answer to each conformance case, in front of the pinned Bazarr |
 | `Dockerfile` | The adapter's image |
+| `images/bazarr/` | Bazarr's own image: linuxserver.io's, patched |
 | `targets.toml` | The lemonfiber its checks run against, and the core the adapter is built on |
 | `proofs.json` | What those checks said, committed |
 
@@ -45,5 +57,6 @@ this tree.
 ## Licence
 
 The code and data in this repository are under the licence in `LICENSE`.
-Bazarr itself is under GPL-3.0-only and is not distributed here: this
-repository names an image, it does not contain one.
+Bazarr itself is under GPL-3.0-only. This repository holds none of Bazarr's source:
+`images/bazarr/` holds the changes its own image makes to linuxserver.io's, under the same
+licence (`images/bazarr/LICENSE`).
