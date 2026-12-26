@@ -9,10 +9,11 @@
 # and embedding this plugin in the default bundle are the core's.
 
 requirement = [
-  { id = "F14-R6", state = "partial", evidence = ["src/adapter.rs", "tests/conformance.rs::every_case_of_every_contract_spoken_is_recorded_and_read_as_the_core_reads_it"] },
+  { id = "F14-R6", state = "partial", evidence = ["src/adapter.rs", "tests/conformance.rs::every_case_the_manifest_declares_passes_the_judge_the_core_reads_recordings_with"] },
   { id = "F14-R13", state = "partial", evidence = ["src/adapter.rs", "tests/conformance.rs::the_adapter_names_the_release_and_digest_its_recordings_were_taken_from"] },
   { id = "F14-R15", state = "partial", evidence = ["Cargo.toml", "Dockerfile", ".github/workflows/release.yml"] },
   { id = "F14-R27", state = "partial", evidence = ["Dockerfile", ".github/workflows/adapter.yml"] },
   { id = "F14-R28", state = "partial", evidence = ["src/main.rs", "src/adapter.rs"] },
   { id = "H4-R10", state = "done", evidence = ["src/bazarr/finding.rs::fn fetched_at", "src/bazarr/finding/tests.rs::a_subtitle_is_placed_only_where_bazarr_fetched_it_and_has_not_removed_it_since", "src/bazarr/finding/tests.rs::a_flagged_subtitle_is_blacklisted_and_what_replaced_it_answered", "src/bazarr/finding/tests.rs::a_flagged_subtitle_bazarr_synced_since_is_blacklisted_as_it_was_fetched", "src/bazarr/finding/tests.rs::a_fetch_asks_each_wanted_language_and_answers_what_was_placed_and_what_was_not"] },
+  { id = "ARCH-R988", state = "partial", evidence = ["tests/conformance.rs::every_case_the_manifest_declares_passes_the_judge_the_core_reads_recordings_with", "tests/conformance.rs::the_adapter_says_it_speaks_each_contract_exactly_as_the_manifest_names_it"] },
 ]
