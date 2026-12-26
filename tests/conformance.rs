@@ -146,9 +146,10 @@ async fn every_case_of_every_contract_spoken_is_recorded_and_read_as_the_core_re
     let spoken = spoken();
     assert_eq!(spoken, ["subtitles.fetch@1.3"]);
     let mut faults = Vec::new();
+    let mut read_of: BTreeMap<String, usize> = BTreeMap::new();
     for capability in lemonfiber_contract::capabilities::all() {
         let named = lemonfiber_contract::spoken(capability.name, capability.major);
-        if !spoken.contains(&named) {
+        if !lemonfiber_contract::speaks(&spoken, capability.name, capability.major) {
             continue;
         }
         for case in cases(&capability) {
@@ -157,7 +158,10 @@ async fn every_case_of_every_contract_spoken_is_recorded_and_read_as_the_core_re
                 .join(&named)
                 .join(format!("{}.json", case.case));
             let recording = match read(&path) {
-                Ok(recording) => recording,
+                Ok(recording) => {
+                    *read_of.entry(named.clone()).or_default() += 1;
+                    recording
+                }
                 Err(why) => {
                     faults.push(format!("{named}/{}: {why}", case.case));
                     continue;
@@ -204,6 +208,8 @@ async fn every_case_of_every_contract_spoken_is_recorded_and_read_as_the_core_re
         }
     }
     assert!(faults.is_empty(), "{faults:#?}");
+    assert!(read_of.values().sum::<usize>() > 0, "no recording was read");
+    assert_eq!(read_of.len(), spoken.len(), "{read_of:?}");
 }
 
 #[test]
