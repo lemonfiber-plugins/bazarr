@@ -5,6 +5,7 @@
 use std::time::SystemTime;
 
 use async_trait::async_trait;
+use jiff::tz::TimeZone;
 use lemonfiber_adapter_kit::endpoint::form_encoded;
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::media::Kind;
@@ -18,6 +19,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::library::{left, recorded};
 use super::providers::{self, OFFERED};
 use super::Bazarr;
 
@@ -44,6 +46,7 @@ const MOVIE_BLACKLIST: &str = "/api/movies/blacklist";
 const EPISODE_BLACKLIST: &str = "/api/episodes/blacklist";
 const MOVIES_WANTED: &str = "/api/movies/wanted";
 const EPISODES_WANTED: &str = "/api/episodes/wanted";
+const STATUS: &str = "/api/system/status";
 
 /// Every row of a list Bazarr pages, asked in one page.
 const WHOLE: [(&str, &str); 2] = [("start", "0"), ("length", "-1")];
@@ -60,6 +63,10 @@ const NOT_HELD: &str = "the subtitle finder holds no such title";
 
 /// Why a flagged subtitle was left with nothing in its place.
 const NONE_OTHER: &str = "Bazarr found no other subtitle in it";
+
+/// Why a flag is refused where the file is not seen to be as Bazarr left it.
+const CHANGED: &str =
+    "the subtitle was changed since the finder placed it, or it cannot be told that it was not";
 
 /// What Bazarr's history records of a subtitle a provider served it: one it downloaded, one
 /// picked by hand among what the providers offered, and an upgrade.
@@ -215,6 +222,19 @@ struct Recorded {
     subs_id: Option<String>,
     #[serde(default)]
     subtitles_path: Option<String>,
+    #[serde(default, rename = "parsed_timestamp")]
+    stamp: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Answered<T> {
+    data: T,
+}
+
+#[derive(Deserialize)]
+struct Status {
+    #[serde(default)]
+    timezone: String,
 }
 
 /// The provider and its id of the subtitle at `path`, where Bazarr's history, newest first,
@@ -463,6 +483,30 @@ impl Bazarr {
             .read(&path, "the subtitle finder's history could not be read")
             .await?;
         Ok(recorded.data)
+    }
+
+    /// The zone on whose clock Bazarr keeps its history; nothing where it names none known.
+    async fn zone(&self) -> Result<Option<TimeZone>, Failure> {
+        let status: Answered<Status> = self
+            .read(STATUS, "the subtitle finder's time zone could not be read")
+            .await?;
+        Ok(TimeZone::get(&status.data.timezone).ok())
+    }
+
+    /// Whether the file at `path` is seen to be as Bazarr left it: last written as the newest
+    /// entry of it in `history`, kept on the clock of `zone`, was made.
+    async fn as_left(&self, path: &str, history: &[Recorded], zone: Option<&TimeZone>) -> bool {
+        let stamp = history
+            .iter()
+            .find(|one| one.subtitles_path.as_deref() == Some(path))
+            .and_then(|one| one.stamp.as_deref());
+        let made = stamp
+            .zip(zone)
+            .and_then(|(stamp, zone)| recorded(stamp, zone));
+        let written = self.library.written(path).await;
+        written
+            .zip(made)
+            .is_some_and(|(written, made)| left(written, made))
     }
 
     async fn placements(&self, file: &Filed) -> Result<Vec<SubtitlePlacement>, Failure> {
@@ -820,6 +864,10 @@ impl Finding for Bazarr {
                 self.endpoint
                     .refused("the subtitle finder keeps no record of where that subtitle came from")
             })?;
+        let zone = self.zone().await?;
+        if !self.as_left(&wrong.file, &history, zone.as_ref()).await {
+            return Err(self.endpoint.refused(CHANGED));
+        }
         let mut fields = file.named();
         fields.extend([
             ("provider", provider),
@@ -848,16 +896,21 @@ impl Finding for Bazarr {
     }
 
     async fn forget(&self, item: SubtitledItem) -> Result<(), Failure> {
-        for file in self.filed(item).await? {
-            if file.subtitles.iter().all(|one| one.path.is_none()) {
-                continue;
-            }
+        let mut held = self.filed(item).await?;
+        held.retain(|file| file.subtitles.iter().any(|one| one.path.is_some()));
+        if held.is_empty() {
+            return Ok(());
+        }
+        let zone = self.zone().await?;
+        for file in held {
             let history = self.history(&file).await?;
             for subtitle in &file.subtitles {
                 let (Some(code), Some(path)) = (&subtitle.code2, &subtitle.path) else {
                     continue;
                 };
-                if fetched_at(path, &history).is_none() {
+                if fetched_at(path, &history).is_none()
+                    || !self.as_left(path, &history, zone.as_ref()).await
+                {
                     continue;
                 }
                 let mut fields = file.named();
