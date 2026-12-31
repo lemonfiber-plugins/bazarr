@@ -459,7 +459,7 @@ impl Bazarr {
     async fn titled(&self, item: SubtitledItem) -> Result<Vec<Filed>, Failure> {
         let filed = self.filed(item).await?;
         if filed.is_empty() {
-            return Err(self.endpoint.refused(NOT_HELD));
+            return Err(self.endpoint.refused_itself(NOT_HELD));
         }
         Ok(filed)
     }
@@ -470,7 +470,7 @@ impl Bazarr {
             id: CuratorId::from(file.id),
             episode: file.episode.map(|(_, numbers)| numbers),
         };
-        let refused = self.endpoint.refused(NOT_HELD);
+        let refused = self.endpoint.refused_itself(NOT_HELD);
         self.titled(item).await?.into_iter().next().ok_or(refused)
     }
 
@@ -855,18 +855,19 @@ impl Finding for Bazarr {
             })
             .ok_or_else(|| {
                 self.endpoint
-                    .refused("the subtitle finder holds no such subtitle for that title")
+                    .refused_itself("the subtitle finder holds no such subtitle for that title")
             })?;
         let history = self.history(&file).await?;
         let (provider, subs_id) = fetched_at(&wrong.file, &history)
             .map(|(provider, subs_id)| (provider.to_owned(), subs_id.to_owned()))
             .ok_or_else(|| {
-                self.endpoint
-                    .refused("the subtitle finder keeps no record of where that subtitle came from")
+                self.endpoint.refused_itself(
+                    "the subtitle finder keeps no record of where that subtitle came from",
+                )
             })?;
         let zone = self.zone().await?;
         if !self.as_left(&wrong.file, &history, zone.as_ref()).await {
-            return Err(self.endpoint.refused(CHANGED));
+            return Err(self.endpoint.refused_itself(CHANGED));
         }
         let mut fields = file.named();
         fields.extend([

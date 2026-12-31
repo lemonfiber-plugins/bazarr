@@ -6,7 +6,7 @@ use lemonfiber_ports::http::Method;
 use lemonfiber_ports::media::Kind;
 use lemonfiber_ports::service::{Failure, Subtitles, Watched, Watching};
 
-use super::Bazarr;
+use super::{Bazarr, NO_KEY};
 
 const BASE: &str = "http://127.0.0.1:6767";
 
@@ -218,7 +218,7 @@ async fn without_a_key_nothing_is_asked_and_the_refusal_says_why() {
     assert!(matches!(
         bazarr.watching(Kind::Tv).await,
         Err(Failure::Refused { detail, .. })
-            if detail == "this adapter holds no key for Bazarr: upstream.json could not be read: not found"
+            if detail == NO_KEY
     ));
     assert!(bazarr.watch(&a_curator()).await.is_err());
     assert!(http.requests().is_empty());
