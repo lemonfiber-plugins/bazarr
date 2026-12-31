@@ -398,7 +398,7 @@ const FILM_MISSING: &str = r#"{"data": [{"radarrId": 12, "subtitles": [{"code2":
 
 const FILM_FETCHED: &str = r#"{"data": [{"radarrId": 12, "subtitles": [{"code2": "nl", "path": "/movies/Film (2020)/Film (2020).nl.srt", "forced": false, "hi": false}], "missing_subtitles": [{"code2": "fr", "forced": false, "hi": true}]}]}"#;
 
-const FILM_HISTORY: &str = r#"{"data": [{"provider": "opensubtitlescom", "subs_id": "9", "subtitles_path": "/movies/Film (2020)/Film (2020).nl.srt", "language": {"code2": "nl"}}], "total": 1}"#;
+const FILM_HISTORY: &str = r#"{"data": [{"action": 1, "provider": "opensubtitlescom", "subs_id": "9", "subtitles_path": "/movies/Film (2020)/Film (2020).nl.srt", "language": {"code2": "nl"}}], "total": 1}"#;
 
 #[tokio::test]
 async fn a_fetch_asks_each_wanted_language_and_answers_what_was_placed_and_what_was_not() {
@@ -460,7 +460,7 @@ const EPISODE_UNFOUND: &str = r#"{"data": [
     {"sonarrSeriesId": 7, "sonarrEpisodeId": 71, "season": 1, "episode": 2, "subtitles": [], "missing_subtitles": [{"code2": "nl"}]}
 ]}"#;
 
-const EPISODE_HISTORY: &str = r#"{"data": [{"provider": "gestdown", "subs_id": "3", "subtitles_path": "/tv/Show/S01E02.nl.srt", "language": {"code2": "nl"}}]}"#;
+const EPISODE_HISTORY: &str = r#"{"data": [{"action": 1, "provider": "gestdown", "subs_id": "3", "subtitles_path": "/tv/Show/S01E02.nl.srt", "language": {"code2": "nl"}}]}"#;
 
 #[tokio::test]
 async fn a_fetch_for_one_episode_acts_on_that_episode_alone() {
@@ -710,7 +710,7 @@ async fn a_flagged_subtitle_is_blacklisted_and_what_replaced_it_answered() {
         (200, replaced),
         (
             200,
-            r#"{"data": [{"provider": "gestdown", "subs_id": "4", "subtitles_path": "/movies/Film (2020)/Film (2020).nl.1.srt"}]}"#,
+            r#"{"data": [{"action": 1, "provider": "gestdown", "subs_id": "4", "subtitles_path": "/movies/Film (2020)/Film (2020).nl.1.srt"}]}"#,
         ),
     ]);
     assert_eq!(
@@ -742,7 +742,7 @@ async fn a_flagged_episode_subtitle_left_with_nothing_in_its_place_says_so() {
         (200, EPISODE_FETCHED),
         (
             200,
-            r#"{"data": [{"provider": "gestdown", "subs_id": "3", "subtitles_path": "/tv/Show/S01E02.nl.srt"}]}"#,
+            r#"{"data": [{"action": 1, "provider": "gestdown", "subs_id": "3", "subtitles_path": "/tv/Show/S01E02.nl.srt"}]}"#,
         ),
         (200, ""),
         (200, EPISODE_UNFOUND),
@@ -776,30 +776,137 @@ async fn a_flag_of_a_subtitle_not_held_or_not_recorded_is_refused() {
     );
 }
 
+const PLACED_AND_OTHERS: &str = r#"{"data": [{"radarrId": 12, "subtitles": [
+    {"code2": "nl", "path": "/movies/a.nl.srt", "forced": true, "hi": false},
+    {"code2": "en", "path": "/movies/a.en.srt", "forced": false, "hi": false},
+    {"code2": "fr", "path": "/movies/a.fr.srt", "forced": false, "hi": false},
+    {"code2": "de", "path": null}
+], "missing_subtitles": []}]}"#;
+
+const PLACED_AND_UPLOADED: &str = r#"{"data": [
+    {"action": 5, "provider": null, "subs_id": null, "subtitles_path": "/movies/a.nl.srt"},
+    {"action": 4, "provider": "manual", "subs_id": null, "subtitles_path": "/movies/a.fr.srt"},
+    {"action": 1, "provider": "gestdown", "subs_id": "2", "subtitles_path": "/movies/a.nl.srt"},
+    {"action": 1, "provider": "gestdown", "subs_id": "1", "subtitles_path": "/movies/a.fr.srt"}
+]}"#;
+
+fn removed(http: &Fake) -> Vec<Option<String>> {
+    asked(http)
+        .into_iter()
+        .filter(|one| one.0 == Method::Delete)
+        .map(|one| one.2)
+        .collect()
+}
+
 #[tokio::test]
-async fn forgetting_a_title_deletes_every_subtitle_file_placed_for_it() {
+async fn forgetting_a_title_removes_what_bazarr_placed_and_leaves_every_other_file() {
     let (bazarr, http) = client(vec![
-        (
-            200,
-            r#"{"data": [{"sonarrSeriesId": 7, "sonarrEpisodeId": 71, "season": 1, "episode": 2, "subtitles": [{"code2": "nl", "path": "/tv/a.nl.srt", "forced": true, "hi": false}, {"code2": "en", "path": null}], "missing_subtitles": []}]}"#,
-        ),
+        (200, PLACED_AND_OTHERS),
+        (200, PLACED_AND_UPLOADED),
+        (204, ""),
+    ]);
+    assert_eq!(bazarr.forget(film(12)).await.ok(), Some(()));
+    assert_eq!(
+        removed(&http),
+        [Some(
+            "radarrid=12&language=nl&forced=True&hi=False&path=%2Fmovies%2Fa.nl.srt".to_owned()
+        )]
+    );
+}
+
+#[tokio::test]
+async fn forgetting_a_title_bazarr_has_no_record_of_removes_nothing() {
+    let (bazarr, http) = client(vec![(200, PLACED_AND_OTHERS), (200, r#"{"data": []}"#)]);
+    assert_eq!(bazarr.forget(film(12)).await.ok(), Some(()));
+    assert_eq!(removed(&http), Vec::<Option<String>>::new());
+    let (bazarr, http) = client(vec![(200, PLACED_AND_OTHERS), (500, "")]);
+    assert!(bazarr.forget(film(12)).await.is_err());
+    assert_eq!(removed(&http), Vec::<Option<String>>::new());
+}
+
+#[tokio::test]
+async fn forgetting_a_series_removes_what_was_placed_for_each_episode() {
+    let (bazarr, http) = client(vec![
+        (200, EPISODE_FETCHED),
+        (200, EPISODE_HISTORY),
         (204, ""),
     ]);
     assert_eq!(bazarr.forget(series(7, None)).await.ok(), Some(()));
     assert_eq!(
-        asked(&http).get(1).cloned(),
+        asked(&http).get(2).cloned(),
         Some((
             Method::Delete,
             "/api/episodes/subtitles".to_owned(),
             Some(
-                "seriesid=7&episodeid=71&language=nl&forced=True&hi=False&path=%2Ftv%2Fa.nl.srt"
+                "seriesid=7&episodeid=71&language=nl&forced=False&hi=False&path=%2Ftv%2FShow%2FS01E02.nl.srt"
                     .to_owned()
             )
         ))
     );
-    let (bazarr, http) = client(vec![(200, r#"{"data": []}"#)]);
-    assert_eq!(bazarr.forget(film(0)).await.ok(), Some(()));
-    assert_eq!(asked(&http).len(), 1);
+}
+
+#[tokio::test]
+async fn a_title_with_no_subtitle_file_or_not_held_is_forgotten_asking_nothing_more() {
+    for held in [FILM_MISSING, r#"{"data": []}"#] {
+        let (bazarr, http) = client(vec![(200, held)]);
+        assert_eq!(bazarr.forget(film(12)).await.ok(), Some(()));
+        assert_eq!(asked(&http).len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_subtitle_a_person_put_there_is_neither_placed_nor_flagged_away() {
+    let (bazarr, _) = client(vec![(200, PLACED_AND_OTHERS), (200, PLACED_AND_UPLOADED)]);
+    assert_eq!(
+        bazarr
+            .placed(film(12))
+            .await
+            .ok()
+            .map(|placed| placed.into_iter().map(|one| one.file).collect::<Vec<_>>()),
+        Some(vec!["/movies/a.nl.srt".to_owned()])
+    );
+    for (language, file) in [("en", "/movies/a.en.srt"), ("fr", "/movies/a.fr.srt")] {
+        let (bazarr, http) = client(vec![(200, PLACED_AND_OTHERS), (200, PLACED_AND_UPLOADED)]);
+        let mut flag = flagged(film(12), file);
+        flag.placement.language = language.to_owned();
+        assert_eq!(
+            detail(bazarr.flag(&flag).await),
+            Some("the subtitle finder keeps no record of where that subtitle came from".to_owned())
+        );
+        assert!(asked(&http).iter().all(|one| one.0 == Method::Get));
+    }
+}
+
+#[tokio::test]
+async fn a_subtitle_a_person_put_there_is_no_answer_to_a_fetch_or_a_flag() {
+    let (bazarr, _) = client(vec![
+        (200, FILM_MISSING),
+        (204, ""),
+        (204, ""),
+        (200, FILM_FETCHED),
+        (200, r#"{"data": []}"#),
+    ]);
+    assert_eq!(
+        bazarr
+            .fetch(film(12))
+            .await
+            .ok()
+            .map(|fetched| (fetched.placed.len(), fetched.unfound.len())),
+        Some((0, 2))
+    );
+    let (bazarr, _) = client(vec![
+        (200, FILM_FETCHED),
+        (200, FILM_HISTORY),
+        (200, ""),
+        (200, FILM_FETCHED),
+        (200, r#"{"data": []}"#),
+    ]);
+    assert_eq!(
+        bazarr.flag(&flagged(film(12), PATH)).await.ok(),
+        Some(SubtitleFlagged::Unreplaced {
+            why: "Bazarr found no other subtitle in it".to_owned()
+        })
+    );
 }
 
 #[test]
