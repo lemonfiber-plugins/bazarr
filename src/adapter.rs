@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use lemonfiber_adapter_kit::{Kit, Readiness};
-use lemonfiber_contract::adapter::{About, Release};
+use lemonfiber_contract::adapter::{About, Release, Statement};
 use lemonfiber_contract::capabilities::subtitles;
+use lemonfiber_contract::Spoken;
 
 use crate::bazarr::Bazarr;
 
@@ -19,21 +20,28 @@ pub const UPSTREAM: &str = "Bazarr";
 
 include!(concat!(env!("OUT_DIR"), "/fronted.rs"));
 
-/// What this adapter says it is: the contract it speaks and the release it supports.
-#[must_use]
-pub fn about() -> About {
-    About {
-        speaks: vec![lemonfiber_contract::spoken_at(
-            subtitles::fetch::CAPABILITY,
-            subtitles::fetch::MAJOR,
-            lemonfiber_ports::service::SUBTITLE_TEXT_IDS,
-        )],
-        upstream: UPSTREAM.to_owned(),
+/// The minor of `subtitles.fetch` this adapter knows every operation and field up to.
+const SUBTITLES_FETCH_MINOR: u32 = lemonfiber_ports::service::SUBTITLE_TEXT_IDS;
+
+/// Each contract this adapter speaks, offering every operation of it.
+const SPEAKS: &[Spoken] = &[subtitles::fetch::speaking(SUBTITLES_FETCH_MINOR)];
+
+/// What this adapter states of itself: what it speaks and offers, and the release it supports.
+fn statement() -> Statement {
+    Statement {
+        speaks: SPEAKS,
+        upstream: UPSTREAM,
         releases: vec![Release {
             version: RELEASE.to_owned(),
             digest: DIGEST.to_owned(),
         }],
     }
+}
+
+/// What this adapter says it is.
+#[must_use]
+pub fn about() -> About {
+    statement().about()
 }
 
 /// The contract, served from `bazarr` under `key`, ready while Bazarr answers.
@@ -44,7 +52,7 @@ pub fn kit(key: String, bazarr: Arc<Bazarr>) -> Kit {
         let asked = Arc::clone(&asked);
         Box::pin(async move { asked.answers().await })
     });
-    Kit::new(key, about())
+    Kit::new(key, statement())
         .ready_when(ready)
         .serving(subtitles::fetch::served(bazarr))
 }

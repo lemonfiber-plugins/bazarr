@@ -47,6 +47,21 @@ fronts      = "bazarr"
 provides    = ["subtitles.fetch"]
 upstream    = { api_key = { secret = "upstream-key" } }
 
+[service.offers."subtitles.fetch@1"]
+operations = [
+  "fetch",
+  "flag",
+  "forget",
+  "held_languages",
+  "languages",
+  "missing",
+  "placed",
+  "providers",
+  "use_providers",
+  "watch",
+  "watching",
+]
+
 [[secret]]
 id     = "upstream-key"
 of     = "bazarr"
