@@ -1,0 +1,59 @@
+name: live forget
+on:
+  push:
+    branches: [probe/offers-1]
+permissions:
+  contents: read
+jobs:
+  live:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: this commit
+            adapter: bazarr-adapter:probe
+            kind: text
+            left: de,fr,nl
+          - name: what 0.19.2 ships
+            bazarr: lscr.io/linuxserver/bazarr@sha256:77e30b8d0b2c2c5e23b011bb14b37ca590f17627bf2f0b4852323a3e6acd3ec6
+            adapter: ghcr.io/lemonfiber/bazarr-adapter@sha256:b0bd9904982e119a93957b90c37e1b64ee0c8050cce158d790d9f6b09ee77463
+            kind: number
+            left: de,fr,nl
+    name: live, ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: command -v ffmpeg || { sudo apt-get update -q && sudo apt-get install -yq ffmpeg; }
+      - if: matrix.kind == 'text'
+        run: docker build -q -t bazarr-adapter:probe .
+      - name: Which files a forget removes
+        env:
+          RADARR: lscr.io/linuxserver/radarr@sha256:70ac2568d013c5dbdd19c4d44096aa21bf6bd4f72df1c0acbb5a032074b3ca3d
+          SHIPPED: ${{ matrix.bazarr }}
+          ADAPTER: ${{ matrix.adapter }}
+          KIND: ${{ matrix.kind }}
+          LEFT: ${{ matrix.left }}
+        run: |
+          pinned="$(python3 -c 'import tomllib; s=tomllib.load(open("plugin.toml","rb"))["service"][0]; print(s["image"]+"@"+s["digest"])')"
+          user=uid; if [ -n "$SHIPPED" ]; then user=puid; fi
+          python3 -u .probe/forget.py "$RUNNER_TEMP/work" "${SHIPPED:-$pinned}" "$user" "$ADAPTER" "$KIND" "$LEFT"
+      - if: failure()
+        run: for one in radarr bazarr bazarr-adapter; do echo "== $one"; docker logs --tail 40 "$one" 2>&1 || true; done
+  red:
+    name: the tests without the cure
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cp .probe/finding.rs src/bazarr/finding.rs
+      - run: |
+          if cargo test --locked finding > said.txt 2>&1; then echo "nothing is red without the cure"; tail -40 said.txt; exit 1; fi
+          grep -E '^test .*FAILED|^test result|^error' said.txt
+          for one in forgetting_a_title_removes_what_bazarr_placed_and_leaves_every_other_file a_file_that_cannot_be_told_to_be_as_bazarr_left_it_is_not_removed a_subtitle_a_person_put_there_is_neither_placed_nor_flagged_away; do
+            grep -E "^test .*$one .*FAILED" said.txt || { echo "::error::$one is not red without the cure"; exit 1; }
+          done
