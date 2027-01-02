@@ -5,6 +5,6 @@
   "response": {
     "status": 500,
     "headers": {"content-type": "application/problem+json"},
-    "json": {"detail": "the subtitle finder holds no such title", "type": "refused"}
+    "json": {"detail": "the subtitle finder holds no such title", "own_words": true, "type": "refused"}
   }
 }

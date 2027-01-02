@@ -3,7 +3,7 @@
 //! so the file's own times are set beside it.
 
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -15,6 +15,9 @@ const STAMPED: &str = "%m/%d/%y %H:%M:%S";
 /// The most seconds between Bazarr writing a subtitle and recording it: it indexes the video's
 /// files in between.
 pub const RECORDED_WITHIN: u64 = 300;
+
+/// Where the library is mounted for Bazarr and for this adapter alike.
+const MOUNTED: &str = "/data";
 
 /// Where the library Bazarr names files in is found.
 pub struct Library {
@@ -31,9 +34,15 @@ impl Library {
     /// When the file at `path` was last changed: the later of when it was last written and when
     /// it was last put there, renamed or given another owner or mode. A file moved or copied in
     /// may keep the time it was written at, and never the other. Nothing where no file is seen
-    /// there, as where the library is not mounted or a link stands in its place.
+    /// there, as where the library is not mounted or a link stands in its place, and where the path
+    /// does not lie in the library, which is then not looked at.
     pub async fn changed(&self, path: &str) -> Option<Instant> {
+        let plain = |part| matches!(part, Component::Normal(_));
+        let inside = Path::new(path).strip_prefix(MOUNTED).ok()?;
         let within = Path::new(path).strip_prefix("/").ok()?;
+        if !inside.components().all(plain) {
+            return None;
+        }
         let seen = tokio::fs::symlink_metadata(self.root.join(within))
             .await
             .ok()

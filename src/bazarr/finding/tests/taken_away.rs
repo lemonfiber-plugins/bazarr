@@ -6,10 +6,12 @@ use lemonfiber_ports::service::{
     Finding, SubtitleFlag, SubtitleFlagged, SubtitlePlacement, SubtitledItem,
 };
 
+use super::testing::{
+    asked, client, detail, film, seeing, series, EARLIER, FILM_HISTORY, NEW_PATH, PATH, RECORDED,
+    UTC,
+};
 use super::{
-    asked, client, detail, film, seeing, series, EARLIER, EPISODES, EPISODE_FETCHED,
-    EPISODE_HISTORY, EPISODE_UNFOUND, FILM_FETCHED, FILM_HISTORY, FILM_MISSING, NEW_PATH, PATH,
-    RECORDED, UTC,
+    EPISODES, EPISODE_FETCHED, EPISODE_HISTORY, EPISODE_UNFOUND, FILM_FETCHED, FILM_MISSING,
 };
 use crate::bazarr::finding::CHANGED;
 
@@ -18,7 +20,7 @@ async fn what_was_placed_is_each_subtitle_file_in_an_iso_language() {
     let (bazarr, http) = client(vec![
         (
             200,
-            r#"{"data": [{"radarrId": 12, "subtitles": [{"code2": "nl", "path": "/movies/Film (2020)/Film (2020).nl.srt"}, {"code2": "en", "path": null}, {"code2": "pb", "path": "/movies/x.pb.srt"}, {"code2": null, "path": "/movies/x.srt"}, {"code2": "fr", "path": "/movies/x.fr.srt"}]}]}"#,
+            r#"{"data": [{"radarrId": 12, "subtitles": [{"code2": "nl", "path": "/data/movies/Film (2020)/Film (2020).nl.srt"}, {"code2": "en", "path": null}, {"code2": "pb", "path": "/data/movies/x.pb.srt"}, {"code2": null, "path": "/data/movies/x.srt"}, {"code2": "fr", "path": "/data/movies/x.fr.srt"}]}]}"#,
         ),
         (200, FILM_HISTORY),
     ]);
@@ -44,17 +46,17 @@ async fn a_subtitle_is_placed_only_where_bazarr_fetched_it_and_has_not_removed_i
     let (bazarr, _) = client(vec![
         (
             200,
-            r#"{"data": [{"radarrId": 12, "subtitles": [{"code2": "nl", "path": "/movies/a.nl.srt"}, {"code2": "fr", "path": "/movies/a.fr.srt"}, {"code2": "de", "path": "/movies/a.de.srt"}, {"code2": "es", "path": "/movies/a.es.srt"}]}]}"#,
+            r#"{"data": [{"radarrId": 12, "subtitles": [{"code2": "nl", "path": "/data/movies/a.nl.srt"}, {"code2": "fr", "path": "/data/movies/a.fr.srt"}, {"code2": "de", "path": "/data/movies/a.de.srt"}, {"code2": "es", "path": "/data/movies/a.es.srt"}]}]}"#,
         ),
         (
             200,
             r#"{"data": [
-                {"action": 5, "provider": null, "subs_id": null, "subtitles_path": "/movies/a.nl.srt"},
-                {"action": 0, "provider": null, "subs_id": null, "subtitles_path": "/movies/a.fr.srt"},
-                {"action": 3, "provider": "gestdown", "subs_id": "2", "subtitles_path": "/movies/a.nl.srt"},
-                {"action": 1, "provider": "podnapisi", "subs_id": "1", "subtitles_path": "/movies/a.fr.srt"},
-                {"action": 1, "provider": "podnapisi", "subs_id": "0", "subtitles_path": "/movies/a.nl.srt"},
-                {"action": 1, "provider": "podnapisi", "subs_id": "5", "subtitles_path": "/movies/a.es.srt"}
+                {"action": 5, "provider": null, "subs_id": null, "subtitles_path": "/data/movies/a.nl.srt"},
+                {"action": 0, "provider": null, "subs_id": null, "subtitles_path": "/data/movies/a.fr.srt"},
+                {"action": 3, "provider": "gestdown", "subs_id": "2", "subtitles_path": "/data/movies/a.nl.srt"},
+                {"action": 1, "provider": "podnapisi", "subs_id": "1", "subtitles_path": "/data/movies/a.fr.srt"},
+                {"action": 1, "provider": "podnapisi", "subs_id": "0", "subtitles_path": "/data/movies/a.nl.srt"},
+                {"action": 1, "provider": "podnapisi", "subs_id": "5", "subtitles_path": "/data/movies/a.es.srt"}
             ]}"#,
         ),
     ]);
@@ -64,12 +66,12 @@ async fn a_subtitle_is_placed_only_where_bazarr_fetched_it_and_has_not_removed_i
             SubtitlePlacement {
                 language: "nl".to_owned(),
                 provider: "gestdown".to_owned(),
-                file: "/movies/a.nl.srt".to_owned(),
+                file: "/data/movies/a.nl.srt".to_owned(),
             },
             SubtitlePlacement {
                 language: "es".to_owned(),
                 provider: "podnapisi".to_owned(),
-                file: "/movies/a.es.srt".to_owned(),
+                file: "/data/movies/a.es.srt".to_owned(),
             },
         ])
     );
@@ -77,7 +79,7 @@ async fn a_subtitle_is_placed_only_where_bazarr_fetched_it_and_has_not_removed_i
 
 #[tokio::test]
 async fn a_subtitle_bazarr_timed_anew_on_request_is_not_removed() {
-    let synced = r#"{"data": [{"action": 5, "provider": null, "subs_id": null, "subtitles_path": "/movies/Film (2020)/Film (2020).nl.srt", "parsed_timestamp": "SINCE"}, {"action": 1, "provider": "opensubtitlescom", "subs_id": "9", "subtitles_path": "/movies/Film (2020)/Film (2020).nl.srt", "parsed_timestamp": "RECORDED"}]}"#;
+    let synced = r#"{"data": [{"action": 5, "provider": null, "subs_id": null, "subtitles_path": "/data/movies/Film (2020)/Film (2020).nl.srt", "parsed_timestamp": "SINCE"}, {"action": 1, "provider": "opensubtitlescom", "subs_id": "9", "subtitles_path": "/data/movies/Film (2020)/Film (2020).nl.srt", "parsed_timestamp": "RECORDED"}]}"#;
     let (bazarr, http, _library) = seeing(
         vec![(200, FILM_FETCHED), (200, synced), (200, UTC)],
         &[(PATH, 3660)],
@@ -120,7 +122,7 @@ fn flagged(item: SubtitledItem, file: &str) -> SubtitleFlag {
 
 #[tokio::test]
 async fn a_flagged_subtitle_is_blacklisted_and_what_replaced_it_answered() {
-    let replaced = r#"{"data": [{"radarrId": 12, "subtitles": [{"code2": "nl", "path": "/movies/Film (2020)/Film (2020).nl.1.srt"}], "missing_subtitles": []}]}"#;
+    let replaced = r#"{"data": [{"radarrId": 12, "subtitles": [{"code2": "nl", "path": "/data/movies/Film (2020)/Film (2020).nl.1.srt"}], "missing_subtitles": []}]}"#;
     let (bazarr, http, _library) = seeing(
         vec![
             (200, FILM_FETCHED),
@@ -130,7 +132,7 @@ async fn a_flagged_subtitle_is_blacklisted_and_what_replaced_it_answered() {
             (200, replaced),
             (
                 200,
-                r#"{"data": [{"action": 1, "provider": "gestdown", "subs_id": "4", "subtitles_path": "/movies/Film (2020)/Film (2020).nl.1.srt"}]}"#,
+                r#"{"data": [{"action": 1, "provider": "gestdown", "subs_id": "4", "subtitles_path": "/data/movies/Film (2020)/Film (2020).nl.1.srt"}]}"#,
             ),
         ],
         &[(PATH, 0)],
@@ -151,7 +153,7 @@ async fn a_flagged_subtitle_is_blacklisted_and_what_replaced_it_answered() {
             Method::Post,
             "/api/movies/blacklist".to_owned(),
             Some(
-                "radarrid=12&provider=opensubtitlescom&subs_id=9&language=nl&subtitles_path=%2Fmovies%2FFilm+%282020%29%2FFilm+%282020%29.nl.srt"
+                "radarrid=12&provider=opensubtitlescom&subs_id=9&language=nl&subtitles_path=%2Fdata%2Fmovies%2FFilm+%282020%29%2FFilm+%282020%29.nl.srt"
                     .to_owned()
             )
         ))
@@ -165,17 +167,20 @@ async fn a_flagged_episode_subtitle_left_with_nothing_in_its_place_says_so() {
             (200, EPISODE_FETCHED),
             (
                 200,
-                r#"{"data": [{"action": 1, "provider": "gestdown", "subs_id": "3", "subtitles_path": "/tv/Show/S01E02.nl.srt", "parsed_timestamp": "RECORDED"}]}"#,
+                r#"{"data": [{"action": 1, "provider": "gestdown", "subs_id": "3", "subtitles_path": "/data/tv/Show/S01E02.nl.srt", "parsed_timestamp": "RECORDED"}]}"#,
             ),
             (200, UTC),
             (200, ""),
             (200, EPISODE_UNFOUND),
         ],
-        &[("/tv/Show/S01E02.nl.srt", 0)],
+        &[("/data/tv/Show/S01E02.nl.srt", 0)],
     );
     assert_eq!(
         bazarr
-            .flag(&flagged(series(7, Some((1, 2))), "/tv/Show/S01E02.nl.srt"))
+            .flag(&flagged(
+                series(7, Some((1, 2))),
+                "/data/tv/Show/S01E02.nl.srt"
+            ))
             .await
             .ok(),
         Some(SubtitleFlagged::Unreplaced {
@@ -203,26 +208,26 @@ async fn a_flag_of_a_subtitle_not_held_or_not_recorded_is_refused() {
 }
 
 const PLACED_AND_OTHERS: &str = r#"{"data": [{"radarrId": 12, "subtitles": [
-    {"code2": "nl", "path": "/movies/a.nl.srt", "forced": true, "hi": false},
-    {"code2": "en", "path": "/movies/a.en.srt", "forced": false, "hi": false},
-    {"code2": "fr", "path": "/movies/a.fr.srt", "forced": false, "hi": false},
-    {"code2": "es", "path": "/movies/a.es.srt", "forced": false, "hi": false},
+    {"code2": "nl", "path": "/data/movies/a.nl.srt", "forced": true, "hi": false},
+    {"code2": "en", "path": "/data/movies/a.en.srt", "forced": false, "hi": false},
+    {"code2": "fr", "path": "/data/movies/a.fr.srt", "forced": false, "hi": false},
+    {"code2": "es", "path": "/data/movies/a.es.srt", "forced": false, "hi": false},
     {"code2": "de", "path": null}
 ], "missing_subtitles": []}]}"#;
 
 const PLACED_UPLOADED_AND_CHANGED: &str = r#"{"data": [
-    {"action": 4, "provider": "manual", "subs_id": null, "subtitles_path": "/movies/a.fr.srt", "parsed_timestamp": "RECORDED"},
-    {"action": 1, "provider": "gestdown", "subs_id": "3", "subtitles_path": "/movies/a.es.srt", "parsed_timestamp": "RECORDED"},
-    {"action": 1, "provider": "gestdown", "subs_id": "2", "subtitles_path": "/movies/a.nl.srt", "parsed_timestamp": "RECORDED"},
-    {"action": 1, "provider": "gestdown", "subs_id": "1", "subtitles_path": "/movies/a.fr.srt", "parsed_timestamp": "EARLIER"}
+    {"action": 4, "provider": "manual", "subs_id": null, "subtitles_path": "/data/movies/a.fr.srt", "parsed_timestamp": "RECORDED"},
+    {"action": 1, "provider": "gestdown", "subs_id": "3", "subtitles_path": "/data/movies/a.es.srt", "parsed_timestamp": "RECORDED"},
+    {"action": 1, "provider": "gestdown", "subs_id": "2", "subtitles_path": "/data/movies/a.nl.srt", "parsed_timestamp": "RECORDED"},
+    {"action": 1, "provider": "gestdown", "subs_id": "1", "subtitles_path": "/data/movies/a.fr.srt", "parsed_timestamp": "EARLIER"}
 ]}"#;
 
 /// The film's files: `es` corrected by a person an hour after Bazarr fetched it.
 const FILES: [(&str, i64); 4] = [
-    ("/movies/a.nl.srt", 0),
-    ("/movies/a.en.srt", 0),
-    ("/movies/a.fr.srt", 0),
-    ("/movies/a.es.srt", 3660),
+    ("/data/movies/a.nl.srt", 0),
+    ("/data/movies/a.en.srt", 0),
+    ("/data/movies/a.fr.srt", 0),
+    ("/data/movies/a.es.srt", 3660),
 ];
 
 fn removed(http: &Fake) -> Vec<Option<String>> {
@@ -248,7 +253,8 @@ async fn forgetting_a_title_removes_what_bazarr_placed_and_leaves_every_other_fi
     assert_eq!(
         removed(&http),
         [Some(
-            "radarrid=12&language=nl&forced=True&hi=False&path=%2Fmovies%2Fa.nl.srt".to_owned()
+            "radarrid=12&language=nl&forced=True&hi=False&path=%2Fdata%2Fmovies%2Fa.nl.srt"
+                .to_owned()
         )]
     );
 }
@@ -306,7 +312,7 @@ async fn forgetting_a_series_removes_what_was_placed_for_each_episode() {
             (200, EPISODE_HISTORY),
             (204, ""),
         ],
-        &[("/tv/Show/S01E02.nl.srt", 0)],
+        &[("/data/tv/Show/S01E02.nl.srt", 0)],
     );
     assert_eq!(bazarr.forget(series(7, None)).await.ok(), Some(()));
     assert_eq!(
@@ -315,7 +321,7 @@ async fn forgetting_a_series_removes_what_was_placed_for_each_episode() {
             Method::Delete,
             "/api/episodes/subtitles".to_owned(),
             Some(
-                "seriesid=7&episodeid=71&language=nl&forced=False&hi=False&path=%2Ftv%2FShow%2FS01E02.nl.srt"
+                "seriesid=7&episodeid=71&language=nl&forced=False&hi=False&path=%2Fdata%2Ftv%2FShow%2FS01E02.nl.srt"
                     .to_owned()
             )
         ))
@@ -344,8 +350,8 @@ async fn a_subtitle_a_person_put_there_is_neither_placed_nor_flagged_away() {
             .ok()
             .map(|placed| placed.into_iter().map(|one| one.file).collect::<Vec<_>>()),
         Some(vec![
-            "/movies/a.nl.srt".to_owned(),
-            "/movies/a.es.srt".to_owned()
+            "/data/movies/a.nl.srt".to_owned(),
+            "/data/movies/a.es.srt".to_owned()
         ])
     );
     let unrecorded = "the subtitle finder keeps no record of where that subtitle came from";
@@ -358,7 +364,7 @@ async fn a_subtitle_a_person_put_there_is_neither_placed_nor_flagged_away() {
             ],
             &FILES,
         );
-        let mut flag = flagged(film(12), &format!("/movies/a.{language}.srt"));
+        let mut flag = flagged(film(12), &format!("/data/movies/a.{language}.srt"));
         flag.placement.language = language.to_owned();
         assert_eq!(detail(bazarr.flag(&flag).await), Some(why.to_owned()));
         assert!(asked(&http).iter().all(|one| one.0 == Method::Get));

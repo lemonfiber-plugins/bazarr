@@ -44,6 +44,11 @@ owner. These stay where they are:
 
 The adapter reports none of what it left. Bazarr keeps no trash: what it removes is gone.
 
+Bazarr drops a title, and its history of it, moments after the curator does, so the adapter
+then finds nothing to remove. Asked while Bazarr holds the title, it names every subtitle that
+is still as Bazarr left it, by the same measure, and lemonfiber remembers those and removes them
+itself once the title stays gone. The adapter looks at no file outside the library.
+
 Bazarr's analytics are off on every install. As Bazarr ships it, each subtitle placed and
 each provider that throttles it is an event sent to `www.google-analytics.com`; the manifest
 sets `DYNACONF_ANALYTICS__ENABLED` to `false` in Bazarr's environment, which its settings

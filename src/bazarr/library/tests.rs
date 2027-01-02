@@ -52,27 +52,27 @@ fn a_file_is_as_bazarr_left_it_only_where_it_was_changed_shortly_before_it_was_r
 #[tokio::test]
 async fn a_file_that_cannot_be_looked_at_has_no_time() {
     let scratch = Scratch::new("bazarr-library-times");
-    let made = std::fs::create_dir_all(scratch.path().join("movies/folder"))
-        .and_then(|()| std::fs::write(scratch.path().join("movies/a.nl.srt"), "1"))
+    let made = std::fs::create_dir_all(scratch.path().join("data/movies/folder"))
+        .and_then(|()| std::fs::write(scratch.path().join("data/movies/a.nl.srt"), "1"))
         .and_then(|()| {
             std::os::unix::fs::symlink(
-                scratch.path().join("movies/a.nl.srt"),
-                scratch.path().join("movies/link.srt"),
+                scratch.path().join("data/movies/a.nl.srt"),
+                scratch.path().join("data/movies/link.srt"),
             )
         });
     assert!(made.is_ok(), "{made:?}");
     let library = Library::beneath(scratch.path());
-    assert!(library.changed("/movies/a.nl.srt").await.is_some());
+    assert!(library.changed("/data/movies/a.nl.srt").await.is_some());
     for unseen in [
-        "/movies/link.srt",
-        "/movies/folder",
-        "/movies/gone.srt",
+        "/data/movies/link.srt",
+        "/data/movies/folder",
+        "/data/movies/gone.srt",
         "movies/a.nl.srt",
     ] {
         assert!(library.changed(unseen).await.is_none(), "{unseen}");
     }
     let unmounted = Library::beneath(scratch.path().join("nothing"));
-    assert!(unmounted.changed("/movies/a.nl.srt").await.is_none());
+    assert!(unmounted.changed("/data/movies/a.nl.srt").await.is_none());
 }
 
 #[tokio::test]
@@ -80,11 +80,35 @@ async fn a_file_put_there_since_it_was_written_was_changed_when_it_was_put_there
     let scratch = Scratch::new("bazarr-library-moved");
     let before = Instant::of(std::time::SystemTime::now());
     let old = scratch.path().join("old.srt");
-    let moved = std::fs::File::create(&old)
+    let moved = std::fs::create_dir_all(scratch.path().join("data"))
+        .and_then(|()| std::fs::File::create(&old))
         .and_then(|file| file.set_modified(before.earlier(7200).time()))
-        .and_then(|()| std::fs::rename(&old, scratch.path().join("a.nl.srt")));
+        .and_then(|()| std::fs::rename(&old, scratch.path().join("data/a.nl.srt")));
     assert!(moved.is_ok(), "{moved:?}");
     let library = Library::beneath(scratch.path());
-    let changed = library.changed("/a.nl.srt").await;
+    let changed = library.changed("/data/a.nl.srt").await;
     assert!(changed.is_some_and(|at| at >= before));
+}
+
+#[tokio::test]
+async fn a_file_outside_the_library_is_never_looked_at() {
+    let scratch = Scratch::new("bazarr-library-outside");
+    let made = ["data/movies", "config", "database"]
+        .iter()
+        .try_for_each(|folder| {
+            let folder = scratch.path().join(folder);
+            std::fs::create_dir_all(&folder)
+                .and_then(|()| std::fs::write(folder.join("a.srt"), "1"))
+        });
+    assert!(made.is_ok(), "{made:?}");
+    let library = Library::beneath(scratch.path());
+    assert!(library.changed("/data/movies/a.srt").await.is_some());
+    for outside in [
+        "/config/a.srt",
+        "/database/a.srt",
+        "/data/../config/a.srt",
+        "/data/movies/../../config/a.srt",
+    ] {
+        assert!(library.changed(outside).await.is_none(), "{outside}");
+    }
 }

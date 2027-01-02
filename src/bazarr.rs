@@ -27,6 +27,9 @@ const CONTENT_TYPE: &str = "Content-Type";
 
 const FORM: &str = "application/x-www-form-urlencoded";
 
+const NO_KEY: &str =
+    "this adapter could not read the key lemonfiber keeps for Bazarr in upstream.json";
+
 const LONGEST_HOST: usize = 253;
 
 #[derive(Deserialize)]
@@ -110,10 +113,10 @@ impl Bazarr {
         path: &str,
         form: Option<String>,
     ) -> Result<Request, Failure> {
-        let key = self.held.key().map_err(|why| {
-            self.endpoint
-                .refused(&format!("this adapter holds no key for Bazarr: {why}"))
-        })?;
+        let key = self
+            .held
+            .key()
+            .map_err(|_| self.endpoint.refused_itself(NO_KEY))?;
         let mut headers = vec![(KEY_HEADER.to_owned(), key)];
         if form.is_some() {
             headers.push((CONTENT_TYPE.to_owned(), FORM.to_owned()));
@@ -154,9 +157,9 @@ impl Bazarr {
         if holds {
             Ok(())
         } else {
-            Err(self
-                .endpoint
-                .refused("Bazarr did not answer the write and does not hold what was written"))
+            Err(self.endpoint.refused_itself(
+                "Bazarr did not answer the write and does not hold what was written",
+            ))
         }
     }
 }
@@ -185,7 +188,7 @@ impl Subtitles for Bazarr {
         if !a_host(&watched.host) || !spelled_as_a_key(&watched.api_key) {
             return Err(self
                 .endpoint
-                .refused("that is not a host and key Bazarr could be pointed at"));
+                .refused_itself("that is not a host and key Bazarr could be pointed at"));
         }
         let section = section(watched.which);
         let port = watched.port.to_string();
