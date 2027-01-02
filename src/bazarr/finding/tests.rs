@@ -1,6 +1,9 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+use jiff::Timestamp;
 use lemonfiber_fixtures::http::{Answer, Fake};
+use lemonfiber_fixtures::scratch::Scratch;
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::media::Kind;
 use lemonfiber_ports::service::{
@@ -10,7 +13,7 @@ use lemonfiber_ports::service::{
 };
 use lemonfiber_ports::Instant;
 
-use super::{episode_numbers, now, profile_id, HOUSEHOLD};
+use super::{episode_numbers, now, profile_id, CHANGED, HOUSEHOLD};
 use crate::bazarr::Bazarr;
 
 const BASE: &str = "http://127.0.0.1:6767";
@@ -63,6 +66,65 @@ fn client(replies: Vec<(u16, &str)>) -> (Bazarr, Arc<Fake>) {
         Bazarr::new(http.clone(), BASE, Arc::new("the-key".to_owned())),
         http,
     )
+}
+
+/// Where a reply names when Bazarr fetched a subtitle: a minute after the test's files are made.
+const RECORDED: &str = "RECORDED";
+
+/// Where a reply names a moment half a minute before the test's files are made.
+const EARLIER: &str = "EARLIER";
+
+/// Where a reply names a moment an hour after Bazarr fetched a subtitle.
+const SINCE: &str = "SINCE";
+
+const UTC: &str = r#"{"data": {"timezone": "UTC"}}"#;
+
+/// `at` as Bazarr's history writes it on a clock in UTC.
+fn stamped(at: Instant) -> String {
+    let at = Timestamp::try_from(at.time()).unwrap_or_default();
+    at.strftime("%m/%d/%y %H:%M:%S").to_string()
+}
+
+/// The same, seeing each of `files` in the library, made now and last written so many seconds
+/// from now, the moments the replies name written as Bazarr does.
+fn seeing(replies: Vec<(u16, &str)>, files: &[(&str, i64)]) -> (Bazarr, Arc<Fake>, Scratch) {
+    static TAKEN: AtomicUsize = AtomicUsize::new(0);
+    let library = Scratch::new(&format!(
+        "bazarr-finding-{}",
+        TAKEN.fetch_add(1, Ordering::Relaxed)
+    ));
+    let made = now();
+    for (path, apart) in files {
+        let at = library.path().join(path.trim_start_matches('/'));
+        let seconds = apart.unsigned_abs();
+        let when = if *apart < 0 {
+            made.earlier(seconds)
+        } else {
+            made.later(seconds)
+        };
+        let written = at
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::File::create(&at))
+            .and_then(|file| file.set_modified(when.time()));
+        assert!(written.is_ok(), "{written:?}");
+    }
+    let replies: Vec<(u16, String)> = replies
+        .into_iter()
+        .map(|(status, body)| {
+            let body = body
+                .replace(RECORDED, &stamped(made.later(60)))
+                .replace(EARLIER, &stamped(made.earlier(30)))
+                .replace(SINCE, &stamped(made.later(3660)));
+            (status, body)
+        })
+        .collect();
+    let replies = replies
+        .iter()
+        .map(|(status, body)| (*status, body.as_str()))
+        .collect();
+    let (bazarr, http) = client(replies);
+    (bazarr.seeing(library.path()), http, library)
 }
 
 fn film(id: i64) -> SubtitledItem {
@@ -398,7 +460,7 @@ const FILM_MISSING: &str = r#"{"data": [{"radarrId": 12, "subtitles": [{"code2":
 
 const FILM_FETCHED: &str = r#"{"data": [{"radarrId": 12, "subtitles": [{"code2": "nl", "path": "/movies/Film (2020)/Film (2020).nl.srt", "forced": false, "hi": false}], "missing_subtitles": [{"code2": "fr", "forced": false, "hi": true}]}]}"#;
 
-const FILM_HISTORY: &str = r#"{"data": [{"provider": "opensubtitlescom", "subs_id": "9", "subtitles_path": "/movies/Film (2020)/Film (2020).nl.srt", "language": {"code2": "nl"}}], "total": 1}"#;
+const FILM_HISTORY: &str = r#"{"data": [{"action": 1, "provider": "opensubtitlescom", "subs_id": "9", "subtitles_path": "/movies/Film (2020)/Film (2020).nl.srt", "parsed_timestamp": "RECORDED", "language": {"code2": "nl"}}], "total": 1}"#;
 
 #[tokio::test]
 async fn a_fetch_asks_each_wanted_language_and_answers_what_was_placed_and_what_was_not() {
@@ -460,7 +522,7 @@ const EPISODE_UNFOUND: &str = r#"{"data": [
     {"sonarrSeriesId": 7, "sonarrEpisodeId": 71, "season": 1, "episode": 2, "subtitles": [], "missing_subtitles": [{"code2": "nl"}]}
 ]}"#;
 
-const EPISODE_HISTORY: &str = r#"{"data": [{"provider": "gestdown", "subs_id": "3", "subtitles_path": "/tv/Show/S01E02.nl.srt", "language": {"code2": "nl"}}]}"#;
+const EPISODE_HISTORY: &str = r#"{"data": [{"action": 1, "provider": "gestdown", "subs_id": "3", "subtitles_path": "/tv/Show/S01E02.nl.srt", "parsed_timestamp": "RECORDED", "language": {"code2": "nl"}}]}"#;
 
 #[tokio::test]
 async fn a_fetch_for_one_episode_acts_on_that_episode_alone() {
@@ -664,29 +726,35 @@ async fn a_subtitle_is_placed_only_where_bazarr_fetched_it_and_has_not_removed_i
 }
 
 #[tokio::test]
-async fn a_flagged_subtitle_bazarr_synced_since_is_blacklisted_as_it_was_fetched() {
-    let (bazarr, http) = client(vec![
-        (200, FILM_FETCHED),
-        (
-            200,
-            r#"{"data": [{"action": 5, "provider": null, "subs_id": null, "subtitles_path": "/movies/Film (2020)/Film (2020).nl.srt"}, {"action": 1, "provider": "opensubtitlescom", "subs_id": "9", "subtitles_path": "/movies/Film (2020)/Film (2020).nl.srt"}]}"#,
-        ),
-        (200, ""),
-        (200, FILM_MISSING),
-    ]);
-    assert_eq!(
-        bazarr.flag(&flagged(film(12), PATH)).await.ok(),
-        Some(SubtitleFlagged::Unreplaced {
-            why: "Bazarr found no other subtitle in it".to_owned()
-        })
+async fn a_subtitle_bazarr_timed_anew_on_request_is_not_removed() {
+    let synced = r#"{"data": [{"action": 5, "provider": null, "subs_id": null, "subtitles_path": "/movies/Film (2020)/Film (2020).nl.srt", "parsed_timestamp": "SINCE"}, {"action": 1, "provider": "opensubtitlescom", "subs_id": "9", "subtitles_path": "/movies/Film (2020)/Film (2020).nl.srt", "parsed_timestamp": "RECORDED"}]}"#;
+    let (bazarr, http, _library) = seeing(
+        vec![(200, FILM_FETCHED), (200, synced), (200, UTC)],
+        &[(PATH, 3660)],
     );
     assert_eq!(
-        asked(&http).get(2).and_then(|one| one.2.clone()),
-        Some(
-            "radarrid=12&provider=opensubtitlescom&subs_id=9&language=nl&subtitles_path=%2Fmovies%2FFilm+%282020%29%2FFilm+%282020%29.nl.srt"
-                .to_owned()
-        )
+        detail(bazarr.flag(&flagged(film(12), PATH)).await),
+        Some(CHANGED.to_owned())
     );
+    assert!(asked(&http).iter().all(|one| one.0 == Method::Get));
+    let (bazarr, http, _library) = seeing(
+        vec![(200, FILM_FETCHED), (200, UTC), (200, synced)],
+        &[(PATH, 3660)],
+    );
+    assert_eq!(bazarr.forget(film(12)).await.ok(), Some(()));
+    assert_eq!(removed(&http), Vec::<Option<String>>::new());
+}
+
+#[tokio::test]
+async fn a_file_moved_over_the_one_bazarr_fetched_is_not_removed_whenever_it_was_written() {
+    let history = FILM_HISTORY.replace(RECORDED, EARLIER);
+    let (bazarr, http, _library) = seeing(
+        vec![(200, FILM_FETCHED), (200, UTC), (200, &history)],
+        &[(PATH, -60)],
+    );
+    assert_eq!(bazarr.forget(film(12)).await.ok(), Some(()));
+    assert_eq!(asked(&http).len(), 3);
+    assert_eq!(removed(&http), Vec::<Option<String>>::new());
 }
 
 fn flagged(item: SubtitledItem, file: &str) -> SubtitleFlag {
@@ -703,16 +771,20 @@ fn flagged(item: SubtitledItem, file: &str) -> SubtitleFlag {
 #[tokio::test]
 async fn a_flagged_subtitle_is_blacklisted_and_what_replaced_it_answered() {
     let replaced = r#"{"data": [{"radarrId": 12, "subtitles": [{"code2": "nl", "path": "/movies/Film (2020)/Film (2020).nl.1.srt"}], "missing_subtitles": []}]}"#;
-    let (bazarr, http) = client(vec![
-        (200, FILM_FETCHED),
-        (200, FILM_HISTORY),
-        (200, ""),
-        (200, replaced),
-        (
-            200,
-            r#"{"data": [{"provider": "gestdown", "subs_id": "4", "subtitles_path": "/movies/Film (2020)/Film (2020).nl.1.srt"}]}"#,
-        ),
-    ]);
+    let (bazarr, http, _library) = seeing(
+        vec![
+            (200, FILM_FETCHED),
+            (200, FILM_HISTORY),
+            (200, UTC),
+            (200, ""),
+            (200, replaced),
+            (
+                200,
+                r#"{"data": [{"action": 1, "provider": "gestdown", "subs_id": "4", "subtitles_path": "/movies/Film (2020)/Film (2020).nl.1.srt"}]}"#,
+            ),
+        ],
+        &[(PATH, 0)],
+    );
     assert_eq!(
         bazarr.flag(&flagged(film(12), PATH)).await.ok(),
         Some(SubtitleFlagged::Replaced {
@@ -724,7 +796,7 @@ async fn a_flagged_subtitle_is_blacklisted_and_what_replaced_it_answered() {
         })
     );
     assert_eq!(
-        asked(&http).get(2).cloned(),
+        asked(&http).get(3).cloned(),
         Some((
             Method::Post,
             "/api/movies/blacklist".to_owned(),
@@ -738,15 +810,19 @@ async fn a_flagged_subtitle_is_blacklisted_and_what_replaced_it_answered() {
 
 #[tokio::test]
 async fn a_flagged_episode_subtitle_left_with_nothing_in_its_place_says_so() {
-    let (bazarr, http) = client(vec![
-        (200, EPISODE_FETCHED),
-        (
-            200,
-            r#"{"data": [{"provider": "gestdown", "subs_id": "3", "subtitles_path": "/tv/Show/S01E02.nl.srt"}]}"#,
-        ),
-        (200, ""),
-        (200, EPISODE_UNFOUND),
-    ]);
+    let (bazarr, http, _library) = seeing(
+        vec![
+            (200, EPISODE_FETCHED),
+            (
+                200,
+                r#"{"data": [{"action": 1, "provider": "gestdown", "subs_id": "3", "subtitles_path": "/tv/Show/S01E02.nl.srt", "parsed_timestamp": "RECORDED"}]}"#,
+            ),
+            (200, UTC),
+            (200, ""),
+            (200, EPISODE_UNFOUND),
+        ],
+        &[("/tv/Show/S01E02.nl.srt", 0)],
+    );
     assert_eq!(
         bazarr
             .flag(&flagged(series(7, Some((1, 2))), "/tv/Show/S01E02.nl.srt"))
@@ -757,7 +833,7 @@ async fn a_flagged_episode_subtitle_left_with_nothing_in_its_place_says_so() {
         })
     );
     assert_eq!(
-        asked(&http).get(2).map(|one| one.1.as_str()),
+        asked(&http).get(3).map(|one| one.1.as_str()),
         Some("/api/episodes/blacklist")
     );
 }
@@ -776,30 +852,203 @@ async fn a_flag_of_a_subtitle_not_held_or_not_recorded_is_refused() {
     );
 }
 
+const PLACED_AND_OTHERS: &str = r#"{"data": [{"radarrId": 12, "subtitles": [
+    {"code2": "nl", "path": "/movies/a.nl.srt", "forced": true, "hi": false},
+    {"code2": "en", "path": "/movies/a.en.srt", "forced": false, "hi": false},
+    {"code2": "fr", "path": "/movies/a.fr.srt", "forced": false, "hi": false},
+    {"code2": "es", "path": "/movies/a.es.srt", "forced": false, "hi": false},
+    {"code2": "de", "path": null}
+], "missing_subtitles": []}]}"#;
+
+const PLACED_UPLOADED_AND_CHANGED: &str = r#"{"data": [
+    {"action": 4, "provider": "manual", "subs_id": null, "subtitles_path": "/movies/a.fr.srt", "parsed_timestamp": "RECORDED"},
+    {"action": 1, "provider": "gestdown", "subs_id": "3", "subtitles_path": "/movies/a.es.srt", "parsed_timestamp": "RECORDED"},
+    {"action": 1, "provider": "gestdown", "subs_id": "2", "subtitles_path": "/movies/a.nl.srt", "parsed_timestamp": "RECORDED"},
+    {"action": 1, "provider": "gestdown", "subs_id": "1", "subtitles_path": "/movies/a.fr.srt", "parsed_timestamp": "EARLIER"}
+]}"#;
+
+/// The film's files: `es` corrected by a person an hour after Bazarr fetched it.
+const FILES: [(&str, i64); 4] = [
+    ("/movies/a.nl.srt", 0),
+    ("/movies/a.en.srt", 0),
+    ("/movies/a.fr.srt", 0),
+    ("/movies/a.es.srt", 3660),
+];
+
+fn removed(http: &Fake) -> Vec<Option<String>> {
+    asked(http)
+        .into_iter()
+        .filter(|one| one.0 == Method::Delete)
+        .map(|one| one.2)
+        .collect()
+}
+
 #[tokio::test]
-async fn forgetting_a_title_deletes_every_subtitle_file_placed_for_it() {
-    let (bazarr, http) = client(vec![
-        (
-            200,
-            r#"{"data": [{"sonarrSeriesId": 7, "sonarrEpisodeId": 71, "season": 1, "episode": 2, "subtitles": [{"code2": "nl", "path": "/tv/a.nl.srt", "forced": true, "hi": false}, {"code2": "en", "path": null}], "missing_subtitles": []}]}"#,
-        ),
-        (204, ""),
-    ]);
+async fn forgetting_a_title_removes_what_bazarr_placed_and_leaves_every_other_file() {
+    let (bazarr, http, _library) = seeing(
+        vec![
+            (200, PLACED_AND_OTHERS),
+            (200, UTC),
+            (200, PLACED_UPLOADED_AND_CHANGED),
+            (204, ""),
+        ],
+        &FILES,
+    );
+    assert_eq!(bazarr.forget(film(12)).await.ok(), Some(()));
+    assert_eq!(
+        removed(&http),
+        [Some(
+            "radarrid=12&language=nl&forced=True&hi=False&path=%2Fmovies%2Fa.nl.srt".to_owned()
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_told_to_be_as_bazarr_left_it_is_not_removed() {
+    let elsewhere = r#"{"data": {"timezone": "Undefined"}}"#;
+    let abroad = r#"{"data": {"timezone": "Europe/Amsterdam"}}"#;
+    for (zone, files) in [
+        (UTC, &[][..]),
+        (elsewhere, &FILES[..]),
+        (abroad, &FILES[..]),
+    ] {
+        let (bazarr, http, _library) = seeing(
+            vec![
+                (200, PLACED_AND_OTHERS),
+                (200, zone),
+                (200, PLACED_UPLOADED_AND_CHANGED),
+            ],
+            files,
+        );
+        assert_eq!(bazarr.forget(film(12)).await.ok(), Some(()));
+        assert_eq!(removed(&http), Vec::<Option<String>>::new());
+    }
+}
+
+#[tokio::test]
+async fn forgetting_a_title_bazarr_has_no_record_of_removes_nothing() {
+    let (bazarr, http, _library) = seeing(
+        vec![
+            (200, PLACED_AND_OTHERS),
+            (200, UTC),
+            (200, r#"{"data": []}"#),
+        ],
+        &FILES,
+    );
+    assert_eq!(bazarr.forget(film(12)).await.ok(), Some(()));
+    assert_eq!(removed(&http), Vec::<Option<String>>::new());
+    for unread in [
+        vec![(200, PLACED_AND_OTHERS), (500, "")],
+        vec![(200, PLACED_AND_OTHERS), (200, UTC), (500, "")],
+    ] {
+        let (bazarr, http, _library) = seeing(unread, &FILES);
+        assert!(bazarr.forget(film(12)).await.is_err());
+        assert_eq!(removed(&http), Vec::<Option<String>>::new());
+    }
+}
+
+#[tokio::test]
+async fn forgetting_a_series_removes_what_was_placed_for_each_episode() {
+    let (bazarr, http, _library) = seeing(
+        vec![
+            (200, EPISODE_FETCHED),
+            (200, UTC),
+            (200, EPISODE_HISTORY),
+            (204, ""),
+        ],
+        &[("/tv/Show/S01E02.nl.srt", 0)],
+    );
     assert_eq!(bazarr.forget(series(7, None)).await.ok(), Some(()));
     assert_eq!(
-        asked(&http).get(1).cloned(),
+        asked(&http).get(3).cloned(),
         Some((
             Method::Delete,
             "/api/episodes/subtitles".to_owned(),
             Some(
-                "seriesid=7&episodeid=71&language=nl&forced=True&hi=False&path=%2Ftv%2Fa.nl.srt"
+                "seriesid=7&episodeid=71&language=nl&forced=False&hi=False&path=%2Ftv%2FShow%2FS01E02.nl.srt"
                     .to_owned()
             )
         ))
     );
-    let (bazarr, http) = client(vec![(200, r#"{"data": []}"#)]);
-    assert_eq!(bazarr.forget(film(0)).await.ok(), Some(()));
-    assert_eq!(asked(&http).len(), 1);
+}
+
+#[tokio::test]
+async fn a_title_with_no_subtitle_file_or_not_held_is_forgotten_asking_nothing_more() {
+    for held in [FILM_MISSING, r#"{"data": []}"#] {
+        let (bazarr, http) = client(vec![(200, held)]);
+        assert_eq!(bazarr.forget(film(12)).await.ok(), Some(()));
+        assert_eq!(asked(&http).len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_subtitle_a_person_put_there_is_neither_placed_nor_flagged_away() {
+    let (bazarr, _) = client(vec![
+        (200, PLACED_AND_OTHERS),
+        (200, PLACED_UPLOADED_AND_CHANGED),
+    ]);
+    assert_eq!(
+        bazarr
+            .placed(film(12))
+            .await
+            .ok()
+            .map(|placed| placed.into_iter().map(|one| one.file).collect::<Vec<_>>()),
+        Some(vec![
+            "/movies/a.nl.srt".to_owned(),
+            "/movies/a.es.srt".to_owned()
+        ])
+    );
+    let unrecorded = "the subtitle finder keeps no record of where that subtitle came from";
+    for (language, why) in [("en", unrecorded), ("fr", unrecorded), ("es", CHANGED)] {
+        let (bazarr, http, _library) = seeing(
+            vec![
+                (200, PLACED_AND_OTHERS),
+                (200, PLACED_UPLOADED_AND_CHANGED),
+                (200, UTC),
+            ],
+            &FILES,
+        );
+        let mut flag = flagged(film(12), &format!("/movies/a.{language}.srt"));
+        flag.placement.language = language.to_owned();
+        assert_eq!(detail(bazarr.flag(&flag).await), Some(why.to_owned()));
+        assert!(asked(&http).iter().all(|one| one.0 == Method::Get));
+    }
+}
+
+#[tokio::test]
+async fn a_subtitle_a_person_put_there_is_no_answer_to_a_fetch_or_a_flag() {
+    let (bazarr, _) = client(vec![
+        (200, FILM_MISSING),
+        (204, ""),
+        (204, ""),
+        (200, FILM_FETCHED),
+        (200, r#"{"data": []}"#),
+    ]);
+    assert_eq!(
+        bazarr
+            .fetch(film(12))
+            .await
+            .ok()
+            .map(|fetched| (fetched.placed.len(), fetched.unfound.len())),
+        Some((0, 2))
+    );
+    let (bazarr, _, _library) = seeing(
+        vec![
+            (200, FILM_FETCHED),
+            (200, FILM_HISTORY),
+            (200, UTC),
+            (200, ""),
+            (200, FILM_FETCHED),
+            (200, r#"{"data": []}"#),
+        ],
+        &[(PATH, 0)],
+    );
+    assert_eq!(
+        bazarr.flag(&flagged(film(12), PATH)).await.ok(),
+        Some(SubtitleFlagged::Unreplaced {
+            why: "Bazarr found no other subtitle in it".to_owned()
+        })
+    );
 }
 
 #[test]

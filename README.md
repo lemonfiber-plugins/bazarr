@@ -29,6 +29,21 @@ platforms; each commit on `main` changing it publishes it under `main-<commit>` 
 `<release>-<commit>`. Those changes are under the GNU General Public License, version 3, as
 Bazarr is (`images/bazarr/NOTICE.md`).
 
+What the adapter removes, for a flag or for a title the curator no longer holds, is only a
+file whose newest entry in Bazarr's history is a fetch, and only while it is as Bazarr left
+it: last changed no later than that entry, and at most five minutes before. The history knows
+no more of a file than its name, so the adapter sees the library, read-only, and looks at the
+file's own times: when it was written, and when it was put there, renamed or given another
+owner. These stay where they are:
+
+- a subtitle a person put beside the media or uploaded through Bazarr;
+- one changed since Bazarr fetched it, by a person, or by Bazarr when somebody asks it to
+  time a subtitle anew;
+- one that cannot be told apart: where the library is not mounted, where Bazarr names no known
+  time zone, or where its clock showed that hour twice.
+
+The adapter reports none of what it left. Bazarr keeps no trash: what it removes is gone.
+
 Bazarr's analytics are off on every install. As Bazarr ships it, each subtitle placed and
 each provider that throttles it is an event sent to `www.google-analytics.com`; the manifest
 sets `DYNACONF_ANALYTICS__ENABLED` to `false` in Bazarr's environment, which its settings

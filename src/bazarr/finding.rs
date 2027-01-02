@@ -5,6 +5,7 @@
 use std::time::SystemTime;
 
 use async_trait::async_trait;
+use jiff::tz::TimeZone;
 use lemonfiber_adapter_kit::endpoint::form_encoded;
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::media::Kind;
@@ -18,6 +19,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::library::{left, recorded};
 use super::providers::{self, OFFERED};
 use super::Bazarr;
 
@@ -44,6 +46,7 @@ const MOVIE_BLACKLIST: &str = "/api/movies/blacklist";
 const EPISODE_BLACKLIST: &str = "/api/episodes/blacklist";
 const MOVIES_WANTED: &str = "/api/movies/wanted";
 const EPISODES_WANTED: &str = "/api/episodes/wanted";
+const STATUS: &str = "/api/system/status";
 
 /// Every row of a list Bazarr pages, asked in one page.
 const WHOLE: [(&str, &str); 2] = [("start", "0"), ("length", "-1")];
@@ -61,8 +64,16 @@ const NOT_HELD: &str = "the subtitle finder holds no such title";
 /// Why a flagged subtitle was left with nothing in its place.
 const NONE_OTHER: &str = "Bazarr found no other subtitle in it";
 
-/// What Bazarr's history records of a subtitle it removed from disk.
-const DELETED: i64 = 0;
+/// Why a flag is refused where the file is not seen to be as Bazarr left it.
+const CHANGED: &str =
+    "the subtitle was changed since the finder placed it, or it cannot be told that it was not";
+
+/// What Bazarr's history records of a subtitle a provider served it: one it downloaded, one
+/// picked by hand among what the providers offered, and an upgrade.
+const FETCHED: [i64; 3] = [1, 2, 3];
+
+/// What Bazarr's history records of a subtitle it timed anew where it stands.
+const SYNCED: i64 = 5;
 
 #[derive(Deserialize)]
 struct Listed<T> {
@@ -211,17 +222,32 @@ struct Recorded {
     subs_id: Option<String>,
     #[serde(default)]
     subtitles_path: Option<String>,
+    #[serde(default, rename = "parsed_timestamp")]
+    stamp: Option<String>,
 }
 
-/// What Bazarr's history, newest first, records of fetching the subtitle at `path` from a
-/// provider: the newest fetch since it last removed one there, none where it never fetched
-/// one or removed it after.
+#[derive(Deserialize)]
+struct Answered<T> {
+    data: T,
+}
+
+#[derive(Deserialize)]
+struct Status {
+    #[serde(default)]
+    timezone: String,
+}
+
+/// The provider and its id of the subtitle at `path`, where Bazarr's history, newest first,
+/// says Bazarr fetched the file that is there: none where what it last did there, beside
+/// timing it anew, is no fetch, as where a person uploaded their own, or where it records
+/// nothing of that file.
 fn fetched_at<'a>(path: &str, history: &'a [Recorded]) -> Option<(&'a str, &'a str)> {
-    history
+    let last = history
         .iter()
         .filter(|one| one.subtitles_path.as_deref() == Some(path))
-        .take_while(|one| one.action != Some(DELETED))
-        .find_map(|one| Some((one.provider.as_deref()?, one.subs_id.as_deref()?)))
+        .find(|one| one.action != Some(SYNCED))?;
+    last.action.filter(|action| FETCHED.contains(action))?;
+    Some((last.provider.as_deref()?, last.subs_id.as_deref()?))
 }
 
 /// One file Bazarr subtitles: a film, or one episode of a series.
@@ -244,10 +270,25 @@ impl Filed {
         }
     }
 
-    fn placed_in(&self, code: &str) -> Option<&Subtitle> {
+    /// Each subtitle file beside it in an ISO 639-1 language, by its language and path.
+    fn beside(&self) -> impl Iterator<Item = (&str, &str)> {
         self.subtitles
             .iter()
-            .find(|one| one.code2.as_deref() == Some(code) && one.path.is_some())
+            .filter_map(|one| Some((one.code2.as_deref()?, one.path.as_deref()?)))
+            .filter(|(code, _)| iso(code))
+    }
+
+    /// Each subtitle Bazarr placed beside it, as its `history` records it.
+    fn placed(&self, history: &[Recorded]) -> Vec<SubtitlePlacement> {
+        self.beside()
+            .filter_map(|(code, path)| {
+                fetched_at(path, history).map(|(provider, _)| SubtitlePlacement {
+                    language: code.to_owned(),
+                    provider: provider.to_owned(),
+                    file: path.to_owned(),
+                })
+            })
+            .collect()
     }
 
     fn missing_codes(&self) -> Vec<String> {
@@ -444,32 +485,38 @@ impl Bazarr {
         Ok(recorded.data)
     }
 
-    fn placement(code: &str, path: &str, history: &[Recorded]) -> SubtitlePlacement {
-        SubtitlePlacement {
-            language: code.to_owned(),
-            provider: fetched_at(path, history)
-                .map(|(provider, _)| provider.to_owned())
-                .unwrap_or_default(),
-            file: path.to_owned(),
-        }
+    /// The zone on whose clock Bazarr keeps its history; nothing where it names none known.
+    async fn zone(&self) -> Result<Option<TimeZone>, Failure> {
+        let status: Answered<Status> = self
+            .read(STATUS, "the subtitle finder's time zone could not be read")
+            .await?;
+        Ok(TimeZone::get(&status.data.timezone).ok())
+    }
+
+    /// Whether the file at `path` is seen to be as Bazarr fetched it: the newest entry of it in
+    /// `history`, kept on the clock of `zone`, is a fetch, and the file was last changed as that
+    /// entry was made. Bazarr times a file anew on request whoever wrote it last, so one timed
+    /// since is not.
+    async fn as_left(&self, path: &str, history: &[Recorded], zone: Option<&TimeZone>) -> bool {
+        let stamp = history
+            .iter()
+            .find(|one| one.subtitles_path.as_deref() == Some(path))
+            .filter(|one| one.action.is_some_and(|action| FETCHED.contains(&action)))
+            .and_then(|one| one.stamp.as_deref());
+        let made = stamp
+            .zip(zone)
+            .and_then(|(stamp, zone)| recorded(stamp, zone));
+        let changed = self.library.changed(path).await;
+        changed
+            .zip(made)
+            .is_some_and(|(changed, made)| left(changed, made))
     }
 
     async fn placements(&self, file: &Filed) -> Result<Vec<SubtitlePlacement>, Failure> {
-        let placed: Vec<(String, String)> = file
-            .subtitles
-            .iter()
-            .filter_map(|one| Some((one.code2.clone()?, one.path.clone()?)))
-            .filter(|(code, _)| iso(code))
-            .collect();
-        if placed.is_empty() {
+        if file.beside().next().is_none() {
             return Ok(Vec::new());
         }
-        let history = self.history(file).await?;
-        Ok(placed
-            .iter()
-            .filter(|(_, path)| fetched_at(path, &history).is_some())
-            .map(|(code, path)| Self::placement(code, path, &history))
-            .collect())
+        Ok(file.placed(&self.history(file).await?))
     }
 
     fn subtitles_path(file: &Filed) -> &'static str {
@@ -500,9 +547,14 @@ impl Bazarr {
                 .await?;
         }
         let after = self.again(file).await?;
-        let history = self.history(&after).await?;
+        let placed = after.placed(&self.history(&after).await?);
         for code in codes(wanted.iter().filter_map(|one| one.code2.clone())) {
-            if after.missing_codes().contains(&code) {
+            let came = placed
+                .iter()
+                .find(|one| one.language == code && !after.missing_codes().contains(&code));
+            if let Some(came) = came {
+                into.placed.push(came.clone());
+            } else {
                 into.unfound.push(UnfoundSubtitle {
                     language: code,
                     why: file.episode.map_or_else(
@@ -515,8 +567,6 @@ impl Bazarr {
                         },
                     ),
                 });
-            } else if let Some(path) = after.placed_in(&code).and_then(|one| one.path.clone()) {
-                into.placed.push(Self::placement(&code, &path, &history));
             }
         }
         Ok(())
@@ -817,6 +867,10 @@ impl Finding for Bazarr {
                 self.endpoint
                     .refused("the subtitle finder keeps no record of where that subtitle came from")
             })?;
+        let zone = self.zone().await?;
+        if !self.as_left(&wrong.file, &history, zone.as_ref()).await {
+            return Err(self.endpoint.refused(CHANGED));
+        }
         let mut fields = file.named();
         fields.extend([
             ("provider", provider),
@@ -831,25 +885,37 @@ impl Finding for Bazarr {
         };
         self.write(Method::Post, blacklist, &fields).await?;
         let after = self.again(&file).await?;
-        let replaced = after
-            .placed_in(&wrong.language)
-            .and_then(|one| one.path.clone());
-        Ok(match replaced {
-            Some(path) => SubtitleFlagged::Replaced {
-                placement: Self::placement(&wrong.language, &path, &self.history(&after).await?),
-            },
-            None => SubtitleFlagged::Unreplaced {
+        let replaced = self
+            .placements(&after)
+            .await?
+            .into_iter()
+            .find(|one| one.language == wrong.language);
+        Ok(replaced.map_or_else(
+            || SubtitleFlagged::Unreplaced {
                 why: NONE_OTHER.to_owned(),
             },
-        })
+            |placement| SubtitleFlagged::Replaced { placement },
+        ))
     }
 
     async fn forget(&self, item: SubtitledItem) -> Result<(), Failure> {
-        for file in self.filed(item).await? {
+        let mut held = self.filed(item).await?;
+        held.retain(|file| file.subtitles.iter().any(|one| one.path.is_some()));
+        if held.is_empty() {
+            return Ok(());
+        }
+        let zone = self.zone().await?;
+        for file in held {
+            let history = self.history(&file).await?;
             for subtitle in &file.subtitles {
                 let (Some(code), Some(path)) = (&subtitle.code2, &subtitle.path) else {
                     continue;
                 };
+                if fetched_at(path, &history).is_none()
+                    || !self.as_left(path, &history, zone.as_ref()).await
+                {
+                    continue;
+                }
                 let mut fields = file.named();
                 fields.extend([
                     ("language", code.clone()),
