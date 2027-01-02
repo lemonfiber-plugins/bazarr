@@ -42,6 +42,11 @@ Re-record whenever the adapter's answers or either digest change.
   answers to and writes it into the adapter's `upstream.json` as `api_key`, as
   the adapter's `upstream` maps it (`ARCH-R315`, `ARCH-R317`); the adapter reads
   it for every call and never logs it.
+- **A subtitle is answered as placed by Bazarr only where that can be told.**
+  `placements` goes by Bazarr's two whole histories, which Bazarr drops with the
+  title, and leaves out a file changed since and one it cannot tell of. The core
+  remembers what it answers and removes by it (`H4-R13`, `ARCH-R483`). The
+  adapter looks at no file outside `/data` and changes none.
 - **The core's crates move with the train.** The `rev` in `Cargo.toml` is the
   core commit `targets.toml` names, the same for every `lemonfiber-*` crate.
 - **Moving Bazarr's digest** means recording every proof's response and

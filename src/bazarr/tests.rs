@@ -10,7 +10,9 @@ use super::Bazarr;
 
 const BASE: &str = "http://127.0.0.1:6767";
 
-const KEY: &str = "the-key";
+fn a_key() -> String {
+    ('a'..='p').collect()
+}
 
 const SETTINGS: &str = r#"{
     "general": {"use_sonarr": true, "use_radarr": false},
@@ -25,10 +27,7 @@ fn client(replies: Vec<(u16, &'static str)>) -> (Bazarr, Arc<Fake>) {
             .map(|(status, body)| Answer::reply(status, body))
             .collect(),
     );
-    (
-        Bazarr::new(http.clone(), BASE, Arc::new(KEY.to_owned())),
-        http,
-    )
+    (Bazarr::new(http.clone(), BASE, Arc::new(a_key())), http)
 }
 
 fn a_curator() -> Watched {
@@ -36,7 +35,7 @@ fn a_curator() -> Watched {
         which: Kind::Movies,
         host: "radarr".to_owned(),
         port: 7878,
-        api_key: ('a'..='p').collect(),
+        api_key: a_key(),
     }
 }
 
@@ -72,9 +71,7 @@ async fn what_it_holds_for_each_curator_is_read_from_its_settings() {
     let asked = http.requests();
     assert!(asked.iter().all(|one| one.method == Method::Get
         && one.url == format!("{BASE}/api/system/settings")
-        && one
-            .headers
-            .contains(&("X-API-KEY".to_owned(), KEY.to_owned()))));
+        && one.headers.contains(&("X-API-KEY".to_owned(), a_key()))));
 }
 
 #[tokio::test]
@@ -131,7 +128,7 @@ const HOLDING_IT: &str = r#"{
 #[tokio::test]
 async fn a_write_bazarr_withholds_its_answer_to_is_confirmed_by_reading_it_back() {
     let http = Fake::in_turn(vec![Answer::Silent, Answer::reply(200, HOLDING_IT)]);
-    let bazarr = Bazarr::new(http.clone(), BASE, Arc::new(KEY.to_owned()));
+    let bazarr = Bazarr::new(http.clone(), BASE, Arc::new(a_key()));
     assert_eq!(bazarr.watch(&a_curator()).await.ok(), Some(()));
     assert_eq!(
         http.requests()
@@ -146,7 +143,7 @@ async fn a_write_bazarr_withholds_its_answer_to_is_confirmed_by_reading_it_back(
         Answer::Silent,
     ] {
         let http = Fake::in_turn(vec![Answer::Silent, read]);
-        let bazarr = Bazarr::new(http, BASE, Arc::new(KEY.to_owned()));
+        let bazarr = Bazarr::new(http, BASE, Arc::new(a_key()));
         assert!(bazarr.watch(&a_curator()).await.is_err());
     }
 }
@@ -218,7 +215,7 @@ async fn without_a_key_nothing_is_asked_and_the_refusal_says_why() {
     assert!(matches!(
         bazarr.watching(Kind::Tv).await,
         Err(Failure::Refused { detail, .. })
-            if detail == "this adapter holds no key for Bazarr: upstream.json could not be read: not found"
+            if detail == "this adapter could not read the key lemonfiber keeps for Bazarr in upstream.json"
     ));
     assert!(bazarr.watch(&a_curator()).await.is_err());
     assert!(http.requests().is_empty());

@@ -2,6 +2,7 @@
 //! use, and asked what it fetches, misses and placed, what was placed wrongly, and to forget
 //! what it placed for a title.
 
+use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 use async_trait::async_trait;
@@ -10,9 +11,10 @@ use lemonfiber_adapter_kit::endpoint::form_encoded;
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::media::Kind;
 use lemonfiber_ports::service::{
-    ChosenProviders, CuratorId, EpisodeNumbers, Failure, Finding, MissingSubtitles, SubtitleFlag,
-    SubtitleFlagged, SubtitleLanguages, SubtitlePlacement, SubtitleProvider, SubtitleProviderState,
-    SubtitledItem, SubtitlesFetched, UnfoundSubtitle, ISO_639_1,
+    ChosenProviders, CuratorId, EpisodeNumbers, Failure, Finding, MissingSubtitles,
+    StandingSubtitle, SubtitleFlag, SubtitleFlagged, SubtitleLanguages, SubtitlePlacement,
+    SubtitleProvider, SubtitleProviderState, SubtitledItem, SubtitlesFetched, UnfoundSubtitle,
+    ISO_639_1,
 };
 use lemonfiber_ports::Instant;
 use serde::de::DeserializeOwned;
@@ -226,6 +228,58 @@ struct Recorded {
     stamp: Option<String>,
 }
 
+/// One entry of Bazarr's whole history of films or of episodes, with what it is of.
+#[derive(Deserialize)]
+struct Entry {
+    #[serde(default, rename = "radarrId")]
+    film: Option<i64>,
+    #[serde(default, rename = "sonarrSeriesId")]
+    series: Option<i64>,
+    #[serde(default)]
+    episode_number: Option<String>,
+    #[serde(default)]
+    language: Option<Language>,
+    #[serde(flatten)]
+    recorded: Recorded,
+}
+
+impl Entry {
+    /// The film, or the episode of a series, it is of; nothing where it does not say.
+    fn item(&self) -> Option<SubtitledItem> {
+        if let Some(film) = self.film {
+            return Some(SubtitledItem {
+                which: Kind::Movies,
+                id: CuratorId::from(film),
+                episode: None,
+            });
+        }
+        Some(SubtitledItem {
+            which: Kind::Tv,
+            id: CuratorId::from(self.series?),
+            episode: Some(episode_numbers(self.episode_number.as_deref()?)?),
+        })
+    }
+
+    /// The subtitle it records Bazarr fetching, in an ISO 639-1 language, with when it did on
+    /// the clock of `zone`; nothing where it records anything else or does not say.
+    fn fetched(&self, zone: &TimeZone) -> Option<StandingSubtitle> {
+        let recorded_here = &self.recorded;
+        recorded_here
+            .action
+            .filter(|action| FETCHED.contains(action))?;
+        let language = self.language.as_ref()?.code2.clone()?;
+        Some(StandingSubtitle {
+            item: self.item()?,
+            placement: SubtitlePlacement {
+                language: Some(language).filter(|code| iso(code))?,
+                provider: recorded_here.provider.clone()?,
+                file: recorded_here.subtitles_path.clone()?,
+            },
+            at: recorded(recorded_here.stamp.as_deref()?, zone)?,
+        })
+    }
+}
+
 #[derive(Deserialize)]
 struct Answered<T> {
     data: T,
@@ -391,8 +445,9 @@ impl Bazarr {
 
     fn typed(&self, profiles: &[Value]) -> Result<Vec<Profile>, Failure> {
         serde_json::from_value(Value::Array(profiles.to_vec())).map_err(|_| {
-            self.endpoint
-                .refused("the subtitle finder's language profiles are not in the shape expected")
+            self.endpoint.refused_itself(
+                "the subtitle finder's language profiles are not in the shape expected",
+            )
         })
     }
 
@@ -459,7 +514,7 @@ impl Bazarr {
     async fn titled(&self, item: SubtitledItem) -> Result<Vec<Filed>, Failure> {
         let filed = self.filed(item).await?;
         if filed.is_empty() {
-            return Err(self.endpoint.refused(NOT_HELD));
+            return Err(self.endpoint.refused_itself(NOT_HELD));
         }
         Ok(filed)
     }
@@ -470,7 +525,7 @@ impl Bazarr {
             id: CuratorId::from(file.id),
             episode: file.episode.map(|(_, numbers)| numbers),
         };
-        let refused = self.endpoint.refused(NOT_HELD);
+        let refused = self.endpoint.refused_itself(NOT_HELD);
         self.titled(item).await?.into_iter().next().ok_or(refused)
     }
 
@@ -512,7 +567,7 @@ impl Bazarr {
             .is_some_and(|(changed, made)| left(changed, made))
     }
 
-    async fn placements(&self, file: &Filed) -> Result<Vec<SubtitlePlacement>, Failure> {
+    async fn placed_beside(&self, file: &Filed) -> Result<Vec<SubtitlePlacement>, Failure> {
         if file.beside().next().is_none() {
             return Ok(Vec::new());
         }
@@ -770,7 +825,7 @@ impl Finding for Bazarr {
         } else {
             Err(self
                 .endpoint
-                .refused("the subtitle finder does not hold the providers written"))
+                .refused_itself("the subtitle finder does not hold the providers written"))
         }
     }
 
@@ -839,9 +894,40 @@ impl Finding for Bazarr {
     async fn placed(&self, item: SubtitledItem) -> Result<Vec<SubtitlePlacement>, Failure> {
         let mut placed = Vec::new();
         for file in self.titled(item).await? {
-            placed.extend(self.placements(&file).await?);
+            placed.extend(self.placed_beside(&file).await?);
         }
         Ok(placed)
+    }
+
+    async fn placements(&self) -> Result<Vec<StandingSubtitle>, Failure> {
+        let Some(zone) = self.zone().await? else {
+            return Ok(Vec::new());
+        };
+        let mut standing = Vec::new();
+        for history in [MOVIE_HISTORY, EPISODE_HISTORY] {
+            let entries: Listed<Entry> = self
+                .read(
+                    &query(history, &WHOLE),
+                    "the subtitle finder's history could not be read",
+                )
+                .await?;
+            let mut met: BTreeSet<&str> = BTreeSet::new();
+            for entry in &entries.data {
+                let newest = entry
+                    .recorded
+                    .subtitles_path
+                    .as_deref()
+                    .is_some_and(|path| met.insert(path));
+                let Some(one) = entry.fetched(&zone).filter(|_| newest) else {
+                    continue;
+                };
+                let changed = self.library.changed(&one.placement.file).await;
+                if changed.is_some_and(|changed| left(changed, one.at)) {
+                    standing.push(one);
+                }
+            }
+        }
+        Ok(standing)
     }
 
     async fn flag(&self, flag: &SubtitleFlag) -> Result<SubtitleFlagged, Failure> {
@@ -858,18 +944,19 @@ impl Finding for Bazarr {
             })
             .ok_or_else(|| {
                 self.endpoint
-                    .refused("the subtitle finder holds no such subtitle for that title")
+                    .refused_itself("the subtitle finder holds no such subtitle for that title")
             })?;
         let history = self.history(&file).await?;
         let (provider, subs_id) = fetched_at(&wrong.file, &history)
             .map(|(provider, subs_id)| (provider.to_owned(), subs_id.to_owned()))
             .ok_or_else(|| {
-                self.endpoint
-                    .refused("the subtitle finder keeps no record of where that subtitle came from")
+                self.endpoint.refused_itself(
+                    "the subtitle finder keeps no record of where that subtitle came from",
+                )
             })?;
         let zone = self.zone().await?;
         if !self.as_left(&wrong.file, &history, zone.as_ref()).await {
-            return Err(self.endpoint.refused(CHANGED));
+            return Err(self.endpoint.refused_itself(CHANGED));
         }
         let mut fields = file.named();
         fields.extend([
@@ -886,7 +973,7 @@ impl Finding for Bazarr {
         self.write(Method::Post, blacklist, &fields).await?;
         let after = self.again(&file).await?;
         let replaced = self
-            .placements(&after)
+            .placed_beside(&after)
             .await?
             .into_iter()
             .find(|one| one.language == wrong.language);

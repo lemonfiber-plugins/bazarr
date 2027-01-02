@@ -53,9 +53,9 @@ const LANGUAGES: &str = r#"[
     {"name": "German", "code2": "de", "code3": "ger", "enabled": false}
 ]"#;
 
-const PATH: &str = "/movies/Film (2020)/Film (2020).nl.srt";
+const PATH: &str = "/data/movies/Film (2020)/Film (2020).nl.srt";
 
-const NEW_PATH: &str = "/movies/Film (2020)/Film (2020).nl.1.srt";
+const NEW_PATH: &str = "/data/movies/Film (2020)/Film (2020).nl.1.srt";
 
 fn client(replies: Vec<(u16, &str)>) -> (Bazarr, Arc<Fake>) {
     let http = Fake::in_turn(
@@ -65,7 +65,11 @@ fn client(replies: Vec<(u16, &str)>) -> (Bazarr, Arc<Fake>) {
             .collect(),
     );
     (
-        Bazarr::new(http.clone(), BASE, Arc::new("the-key".to_owned())),
+        Bazarr::new(
+            http.clone(),
+            BASE,
+            Arc::new(('a'..='p').collect::<String>()),
+        ),
         http,
     )
 }
@@ -460,9 +464,9 @@ async fn a_provider_the_finder_does_not_offer_is_refused_and_nothing_is_written(
 
 const FILM_MISSING: &str = r#"{"data": [{"radarrId": 12, "subtitles": [{"code2": "en", "path": null, "forced": false, "hi": false}], "missing_subtitles": [{"code2": "nl", "forced": false, "hi": false}, {"code2": "fr", "forced": null, "hi": true}, {"code2": "pb", "forced": false, "hi": false}]}]}"#;
 
-const FILM_FETCHED: &str = r#"{"data": [{"radarrId": 12, "subtitles": [{"code2": "nl", "path": "/movies/Film (2020)/Film (2020).nl.srt", "forced": false, "hi": false}], "missing_subtitles": [{"code2": "fr", "forced": false, "hi": true}]}]}"#;
+const FILM_FETCHED: &str = r#"{"data": [{"radarrId": 12, "subtitles": [{"code2": "nl", "path": "/data/movies/Film (2020)/Film (2020).nl.srt", "forced": false, "hi": false}], "missing_subtitles": [{"code2": "fr", "forced": false, "hi": true}]}]}"#;
 
-const FILM_HISTORY: &str = r#"{"data": [{"action": 1, "provider": "opensubtitlescom", "subs_id": "9", "subtitles_path": "/movies/Film (2020)/Film (2020).nl.srt", "parsed_timestamp": "RECORDED", "language": {"code2": "nl"}}], "total": 1}"#;
+const FILM_HISTORY: &str = r#"{"data": [{"action": 1, "provider": "opensubtitlescom", "subs_id": "9", "subtitles_path": "/data/movies/Film (2020)/Film (2020).nl.srt", "parsed_timestamp": "RECORDED", "language": {"code2": "nl"}}], "total": 1}"#;
 
 #[tokio::test]
 async fn a_fetch_asks_each_wanted_language_and_answers_what_was_placed_and_what_was_not() {
@@ -512,19 +516,19 @@ async fn a_fetch_asks_each_wanted_language_and_answers_what_was_placed_and_what_
 
 const EPISODES: &str = r#"{"data": [
     {"sonarrSeriesId": 7, "sonarrEpisodeId": 70, "season": 1, "episode": 1, "subtitles": [], "missing_subtitles": []},
-    {"sonarrSeriesId": 7, "sonarrEpisodeId": 71, "season": 1, "episode": 2, "subtitles": [{"code2": "en", "path": "/tv/Show/S01E02.en.srt", "forced": false, "hi": false}], "missing_subtitles": [{"code2": "nl", "forced": false, "hi": false}]},
+    {"sonarrSeriesId": 7, "sonarrEpisodeId": 71, "season": 1, "episode": 2, "subtitles": [{"code2": "en", "path": "/data/tv/Show/S01E02.en.srt", "forced": false, "hi": false}], "missing_subtitles": [{"code2": "nl", "forced": false, "hi": false}]},
     {"sonarrSeriesId": 8, "sonarrEpisodeId": 80, "season": 1, "episode": 2, "subtitles": [], "missing_subtitles": [{"code2": "nl"}]}
 ]}"#;
 
 const EPISODE_FETCHED: &str = r#"{"data": [
-    {"sonarrSeriesId": 7, "sonarrEpisodeId": 71, "season": 1, "episode": 2, "subtitles": [{"code2": "nl", "path": "/tv/Show/S01E02.nl.srt", "forced": false, "hi": false}], "missing_subtitles": []}
+    {"sonarrSeriesId": 7, "sonarrEpisodeId": 71, "season": 1, "episode": 2, "subtitles": [{"code2": "nl", "path": "/data/tv/Show/S01E02.nl.srt", "forced": false, "hi": false}], "missing_subtitles": []}
 ]}"#;
 
 const EPISODE_UNFOUND: &str = r#"{"data": [
     {"sonarrSeriesId": 7, "sonarrEpisodeId": 71, "season": 1, "episode": 2, "subtitles": [], "missing_subtitles": [{"code2": "nl"}]}
 ]}"#;
 
-const EPISODE_HISTORY: &str = r#"{"data": [{"action": 1, "provider": "gestdown", "subs_id": "3", "subtitles_path": "/tv/Show/S01E02.nl.srt", "parsed_timestamp": "RECORDED", "language": {"code2": "nl"}}]}"#;
+const EPISODE_HISTORY: &str = r#"{"data": [{"action": 1, "provider": "gestdown", "subs_id": "3", "subtitles_path": "/data/tv/Show/S01E02.nl.srt", "parsed_timestamp": "RECORDED", "language": {"code2": "nl"}}]}"#;
 
 #[tokio::test]
 async fn a_fetch_for_one_episode_acts_on_that_episode_alone() {
@@ -540,7 +544,7 @@ async fn a_fetch_for_one_episode_acts_on_that_episode_alone() {
             placed: vec![SubtitlePlacement {
                 language: "nl".to_owned(),
                 provider: "gestdown".to_owned(),
-                file: "/tv/Show/S01E02.nl.srt".to_owned(),
+                file: "/data/tv/Show/S01E02.nl.srt".to_owned(),
             }],
             unfound: Vec::new(),
         })
