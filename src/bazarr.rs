@@ -1,6 +1,7 @@
 //! Bazarr, the subtitle finder, asked through its own API with the key lemonfiber wrote for
 //! this adapter.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -10,6 +11,8 @@ use lemonfiber_ports::http::{Http, Method, Request};
 use lemonfiber_ports::media::Kind;
 use lemonfiber_ports::service::{Failure, Subtitles, Watched, Watching};
 use serde::Deserialize;
+
+use library::Library;
 
 /// What every failure is blamed on.
 pub const SERVICE: &str = "bazarr";
@@ -58,6 +61,7 @@ struct Settings {
 pub struct Bazarr {
     endpoint: Endpoint,
     held: Arc<dyn Holding>,
+    library: Library,
 }
 
 impl Bazarr {
@@ -67,6 +71,16 @@ impl Bazarr {
         Self {
             endpoint: Endpoint::new(http, base, SERVICE),
             held,
+            library: Library::beneath("/"),
+        }
+    }
+
+    /// The same Bazarr, the files it names looked at beneath `root`.
+    #[must_use]
+    pub fn seeing(self, root: impl Into<PathBuf>) -> Self {
+        Self {
+            library: Library::beneath(root),
+            ..self
         }
     }
 
@@ -218,6 +232,7 @@ fn a_host(host: &str) -> bool {
 }
 
 mod finding;
+mod library;
 pub mod providers;
 
 #[cfg(test)]
